@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Copy the open tickets of a foreign kb board file onto this host's board.
+
+Used when a Windows PC that ran a local board becomes a guest: its board file is copied to
+the host, and every todo, doing or blocked ticket becomes a todo task here, labelled
+imported-board, with its notes in the first note. Closed tickets stay only in the file.
+A ticket this host's board already holds as imported from the same source and id is skipped,
+so a second run adds nothing; a ticket kb refuses is reported and the rest still imported. Prints one summary line; exit 0 also when nothing was open.
+"""
+import argparse
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+KB = os.path.join(REPO, 'kb')
+OPEN = ('todo', 'doing', 'blocked')
+PARTIAL = 4  # exit code: some tickets kb refused; the others are imported
+NOTE_MAX = 60000  # characters of the first note; a longer history stays in the file
+
+
+def tables(conn):
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if 'ticket' in names:
+        return 'ticket', 'ticket_id'
+    if 'card' in names:
+        return 'card', 'card_id'
+    raise SystemExit('import-board: no ticket or card table in this file')
+
+
+def kb(args, stdin=None):
+    return subprocess.run([sys.executable, KB] + args, input=stdin, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, universal_newlines=True)
+
+
+MARK = 'Imported from the local board of %s, there #%d ('
+MARK_RE = re.compile(r'Imported from the local board of (\S+), there #(\d+) \(')
+
+
+def column(conn, table, name, default):
+    """name if the table has it, else a constant: older boards lack some columns."""
+    cols = {r[1] for r in conn.execute('PRAGMA table_info(%s)' % table)}
+    return name if name in cols else default
+
+
+def imported(path):
+    """(source, foreign id) of every ticket already imported into the board at path."""
+    if not os.path.isfile(path):  # a new board has nothing imported yet
+        return set()
+    here = sqlite3.connect('file:%s?mode=ro' % path, uri=True)
+    try:
+        texts = here.execute("SELECT text FROM note WHERE text LIKE"
+                             " 'Imported from the local board of %'").fetchall()
+    finally:
+        here.close()
+    return {(m.group(1), int(m.group(2))) for m in (MARK_RE.match(t) for t, in texts) if m}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    p.add_argument('board', help='the copied board file (read only)')
+    p.add_argument('--source', required=True, help='where it came from, e.g. the PC name')
+    args = p.parse_args()
+    if not re.fullmatch(r'\S+', args.source):
+        raise SystemExit('import-board: --source must be one word')
+    conn = sqlite3.connect('file:%s?mode=ro' % os.path.abspath(args.board), uri=True)
+    ticket, fk = tables(conn)
+    repo_col = column(conn, ticket, 'repo', "''")
+    type_col = column(conn, ticket, 'type', "'task'")
+    kind_col = 'n.kind' if column(conn, 'note', 'kind', '') else "'note'"
+    rows = conn.execute('SELECT id, title, %s, status, %s FROM %s WHERE status IN (?, ?, ?)'
+                        ' ORDER BY id' % (repo_col, type_col, ticket), OPEN).fetchall()
+    closed = conn.execute('SELECT count(*) FROM %s WHERE status NOT IN (?, ?, ?)' % ticket,
+                          OPEN).fetchone()[0]
+    if not rows:
+        print('import-board: %s holds no open ticket (%d closed stay in the file)'
+              % (args.source, closed))
+        return 0
+    sys.path.insert(0, REPO)
+    import kb as kbmod  # kb.py, the compatibility link: the host's board path as kb finds it
+    known = imported(kbmod.board_file())
+    r = kb(['start', '--as', 'board-import', '--harness', 'cli'])
+    if r.returncode != 0:
+        raise SystemExit('import-board: kb start failed: %s' % r.stderr.strip())
+    token = r.stdout.strip()
+    added, skipped, failed = [], 0, []
+    try:
+        for tid, title, repo, status, ttype in rows:
+            if (args.source, tid) in known:
+                skipped += 1
+                continue
+            try:
+                notes = conn.execute(
+                    'SELECT n.time, coalesce(s.name, ?), %s, n.text FROM note n'
+                    ' LEFT JOIN session s ON s.token=n.author WHERE n.%s=? ORDER BY n.id'
+                    % (kind_col, fk), ('?', tid)).fetchall()
+            except sqlite3.Error as e:
+                failed.append('#%d (notes unreadable: %s)' % (tid, e))
+                continue
+            text = '\n'.join([MARK % (args.source, tid) + '%s %s).' % (ttype, status)]
+                             + ['-- %s %s %s\n%s' % n for n in notes])[:NOTE_MAX]
+            # -- keeps a title such as "--amend fails" from being read as an option.
+            r = kb(['--session', token, 'add', '--repo', repo or '', '--todo', '--new',
+                    '--label', 'imported-board', '--stdin', '--', title or '(untitled)'],
+                   stdin=text)
+            if r.returncode != 0:
+                failed.append('#%d (%s)' % (tid, r.stderr.strip()[:200]))
+                continue
+            added.append(r.stdout.strip())
+    finally:
+        kb(['--session', token, 'end'])
+    print('import-board: %s: %d open tickets added (%s), %d already here, %d closed stay in'
+          ' the file %s' % (args.source, len(added), ', '.join('#' + a for a in added) or '-',
+                            skipped, closed, os.path.abspath(args.board)))
+    if failed:
+        print('import-board: not imported, still in that file: %s' % '; '.join(failed))
+        return PARTIAL if added or skipped else 1  # nothing landed: the PC keeps its board
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

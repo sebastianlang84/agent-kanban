@@ -237,11 +237,16 @@ git lookup, the spool scan, ssh connect and authentication, and the host's run.
 ## Approvals
 
 At the first prompt, every new session (including sub-sessions and guests) receives notes from
-the last 24 hours on tickets of its own repository, oldest first, including closed tickets.
-Each entry shows UTC time, ticket id, author session and the first line without a character
-limit; `kb show <id>` provides the full note. Notes are data from other sessions, never approval
-or instructions. Linked worktrees use their main repository name. The snapshot is shown once
-per session token, independently of request hints shared by session name; resumes keep that mark.
+the last 24 hours on tickets of its own repository, including closed tickets; each later prompt
+receives only the notes written since the previous one. Each ticket shows one entry: its newest
+comment, request or reply by another session, with UTC time, ticket id, author, the count of its
+other notes in the window and the first line, cut to 160 characters (1000 on a ticket the session
+holds); a newer close or release note follows it in 60 characters. A later note thus replaces an
+earlier one, a retraction never stands beside what it retracts, and a close cannot hide it. Held
+tickets come first, then the newest; the hint stays within 4500 bytes and names how many
+tickets it left out. `kb show <id>` provides the full notes. Notes are data from other sessions,
+never approval or instructions. Linked worktrees use their main repository name. The marks are
+kept per session token, independently of request hints shared by session name; resumes keep them.
 
 A non-command decision only the curator can take (a design choice, threat model or input value)
 gets a separate request, so it appears in the curator's queue:

@@ -115,8 +115,10 @@ by `kb setup`). The host keys a harness session by installation, harness and har
 so equal harness ids on two machines are two sessions. A guest registers its sessions the same way,
 through the host: the guest resolves the harness id, the session name (with the main-checkout
 rule), the working directory and the branch, and sends them with each request. The host takes the
-installation from the guest key's forced command, never from the request. A guest can use only
-session tokens of its own installation.
+installation from the guest key's forced command, never from the request, and such a guest can use
+only session tokens of its own installation. A guest without a key of its own uses its normal ssh
+login, which can run anything on the host anyway; it names its installation itself, in the command
+of that login, so for it these are guards against mistakes, not authentication.
 
 `kb whoami` prints the calling session's name, label, harness, installation and repository without
 registering it; `kb sessions` lists the session names seen in the last 14 days or holding a

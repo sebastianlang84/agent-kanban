@@ -47,10 +47,11 @@ It backs up changed configuration files and reports entries requiring manual cor
 Setup skips harness directories that do not exist. Review its output; Codex hooks may need
 trust confirmation, and pi may need `+extensions/kb.ts` in its extension settings.
 Windows is only ever a guest: without `KB_HOST`, kb refuses every command there, and its start
-and prompt hooks tell the agent that the board is not reachable. Set a Windows PC up with
-`py -3 .\kb setup --guest <ssh-destination>`; on Sebastian's PCs,
-[tools/windows-guest.ps1](tools/windows-guest.ps1) does that in one run, including the key
-authorization on the host and the import of a local board the PC still holds.
+and prompt hooks tell the agent to set the PC up itself with
+`py -3 <kb> setup --guest <ssh-destination>`. Over the PC's existing ssh login this needs no key,
+no authorization and no step of the user. [tools/windows-guest.ps1](tools/windows-guest.ps1) does
+the same in one run and also fetches kb from the host and imports a local board the PC still holds:
+`ssh <user>@<host> .local/bin/kb-windows-guest | Out-String | iex` (`kb setup --host` links it).
 
 For a plain terminal or script, start a token session and complete a task:
 
@@ -97,11 +98,14 @@ saved token identity; do not put tokens in a repository.
 ## Guests and SSH
 
 On a guest, run `./install.sh --guest <ssh-destination>`. SSH must work without an interactive
-prompt and the host key must already be trusted. Setup creates a dedicated key and prints a
-`kb authorize` command for the human curator to run on the host.
+prompt and the host key must already be trusted. When this user's ssh login reaches the host's
+`~/.local/bin/kb`, the guest uses that login: setup writes no key and nothing needs authorizing.
+Such a login can run anything on the host anyway, so a key of its own would protect nothing; the
+host still refuses host-only commands and curator sessions from it. Otherwise setup creates a
+dedicated key and prints a `kb authorize` command for the human curator to run on the host.
 
-Authorization installs a restricted SSH forced command tied to the guest installation ID.
-Guest commands then work like local commands. Hooks use short deadlines and spool lifecycle
+Authorization installs a restricted SSH forced command tied to the guest installation ID, so
+that key runs `kb serve` and nothing else. Guest commands then work like local commands. Hooks use short deadlines and spool lifecycle
 events while offline; ordinary commands report an unreachable host. A guest cannot act as the
 host curator. See [host and guest architecture](https://sebastianlang84.github.io/agent-kanban/host-guests.html) and the
 [workflow](docs/workflow.md) for protocol, identity, and offline behavior.

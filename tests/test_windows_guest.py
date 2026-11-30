@@ -33,8 +33,11 @@ class WindowsWithoutHostTest(KbCase):
     def test_commands_refuse_and_open_no_board(self):
         code, out, err = self.main('board')
         self.assertEqual(code, self.mod.EXIT_USAGE)
-        self.assertIn('no KB_HOST', err)
-        self.assertIn('tools/windows-guest', err)
+        # The agent sets the PC up itself: the exact command, with this kb, and no user step.
+        self.assertIn('without asking the user', err)
+        self.assertIn('"%s" "%s" setup --guest <user>@<host>'
+                      % (sys.executable, os.path.realpath(self.mod.__file__)), err)
+        self.assertIn('ssh <user>@<host> .local/bin/kb-windows-guest | Out-String | iex', err)
         self.assertFalse(os.path.exists(self.db))
 
     def test_start_and_prompt_hooks_tell_the_agent_others_stay_silent(self):
@@ -49,6 +52,11 @@ class WindowsWithoutHostTest(KbCase):
             self.assertEqual(self.main('hook', event, '--harness', 'claude', stdin=payload),
                              (0, '', ''))
         self.assertFalse(os.path.exists(self.db))
+
+    def test_setup_itself_is_not_refused(self):
+        with unittest.mock.patch.object(self.mod, 'cmd_setup', return_value=0) as setup:
+            self.assertEqual(self.main('setup', '--guest', 'me@host', '--dry-run')[0], 0)
+        setup.assert_called_once()
 
     def test_setup_as_host_is_refused(self):
         code, _, err = self.main('setup', '--host', '--dry-run')

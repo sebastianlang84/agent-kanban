@@ -1,12 +1,14 @@
 # Make this Windows PC a guest of a kb board host, in one run. Do not run this file directly:
 # tools/windows-guest on the host prints it with the host's values first ($Board, $Repo,
 # $HostKb, $Imports), so a PC runs, in PowerShell, with its normal ssh key to the host:
-#   ssh <user>@<host> <kb checkout>/tools/windows-guest [<ssh-dest>] | Out-String | iex
+#   ssh <user>@<host> .local/bin/kb-windows-guest [<ssh-dest>] | Out-String | iex
 # <ssh-dest> is how the PCs reach the host (default <user>@<short host name>).
 #
 # Steps: fetch kb from the host's checkout; copy a local board this PC still holds to the
-# host, import its open tickets there and move the local file aside; kb setup --guest;
-# authorize the guest key on the host; check the connection. Safe to run again.
+# host, import its open tickets there and move the local file aside; kb setup --guest, which
+# uses this PC's ssh login and needs no key of its own; check the connection. Only when setup
+# made a guest key (no plain login) it is authorized on the host. Safe to run again.
+# An agent on the PC may run this itself: it needs no step of the user.
 $ErrorActionPreference = 'Stop'  # cmdlets; native calls are checked by Native
 if (-not $Board -or -not $Repo -or -not $HostKb -or -not $Imports) {
     throw 'run this through tools/windows-guest on the board host (see the first lines)'
@@ -73,22 +75,23 @@ if (Test-Path $cfg) {
 Kb setup --guest $dest
 $setupExit = $LASTEXITCODE
 
-# 5. Authorize the guest key on the host
+# 5. Only a guest key (setup found no plain ssh login) is authorized on the host
 $values = @{}
 Get-Content $cfg | ForEach-Object { if ($_ -match '^(KB_[A-Z_]+)=(.*)$') { $values[$Matches[1]] = $Matches[2].Trim() } }
 $key = $values['KB_SSH_KEY']
-if (-not $key) { throw 'kb setup wrote no guest key (see its output above)' }
-if ($key.StartsWith('~')) { $key = Join-Path $HOME $key.Substring(1).TrimStart('/', '\') }
-$pub = (Get-Content "$key.pub" -Raw).Trim().Split(' ')
-$label = ([regex]::Replace($env:COMPUTERNAME.Split('.')[0], '[^A-Za-z0-9._-]', '-')).ToLower()
-if ($label.Length -gt 40) { $label = $label.Substring(0, 40) }
-if ($pub[0] -notmatch '^[a-z0-9-]+$' -or $pub[1] -notmatch '^[A-Za-z0-9+/=]+$') { throw "unexpected key in $key.pub" }
-$inst = $values['KB_INSTALLATION']
-ssh $Board "kb='$HostKb'; t=`$(`$kb start --as curator --harness cli) || exit 1; printf '%s\n' '$($pub[0]) $($pub[1])' | `$kb --session `$t authorize --installation $inst --label $label -; r=`$?; `$kb --session `$t end; exit `$r"
-Native 'authorizing the guest key'
+if ($key) {
+    if ($key.StartsWith('~')) { $key = Join-Path $HOME $key.Substring(1).TrimStart('/', '\') }
+    $pub = (Get-Content "$key.pub" -Raw).Trim().Split(' ')
+    $label = ([regex]::Replace($env:COMPUTERNAME.Split('.')[0], '[^A-Za-z0-9._-]', '-')).ToLower()
+    if ($label.Length -gt 40) { $label = $label.Substring(0, 40) }
+    if ($pub[0] -notmatch '^[a-z0-9-]+$' -or $pub[1] -notmatch '^[A-Za-z0-9+/=]+$') { throw "unexpected key in $key.pub" }
+    $inst = $values['KB_INSTALLATION']
+    ssh $Board "kb='$HostKb'; t=`$(`$kb start --as curator --harness cli) || exit 1; printf '%s\n' '$($pub[0]) $($pub[1])' | `$kb --session `$t authorize --installation $inst --label $label -; r=`$?; `$kb --session `$t end; exit `$r"
+    Native 'authorizing the guest key'
+}
 
 # 6. Check: this PC now reaches the board
-$t = (Kb start --as windows-guest-check --harness cli | Out-String).Trim(); Native 'kb start over the guest key'
+$t = (Kb start --as windows-guest-check --harness cli | Out-String).Trim(); Native 'kb start on the board host'
 Kb --session $t whoami; Native 'kb whoami'
 if ($setupExit -ne 0) { Say 'kb setup refused a step (see its output above); the board connection works' }
 Say "done: $env:COMPUTERNAME is a guest of $Board"

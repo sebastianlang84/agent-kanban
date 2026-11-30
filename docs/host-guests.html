@@ -66,7 +66,7 @@
     <div class="diagram-container">
     <svg viewBox="0 0 960 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="host-guests-title host-guests-desc">
       <title id="host-guests-title">One board host, many guests</title>
-      <desc id="host-guests-desc">Deployment diagram of agent-kanban: a Linux host holds the board in one SQLite file, which the curator and local agent sessions use through kb; a Linux guest and a Windows guest run agent sessions, hooks and kb with a local spool, and reach the host over ssh with a dedicated key that can only run kb serve.</desc>
+      <desc id="host-guests-desc">Deployment diagram of agent-kanban: a Linux host holds the board in one SQLite file, which the curator and local agent sessions use through kb; a Linux guest and a Windows guest run agent sessions, hooks and kb with a local spool, and reach the host over ssh, either with their normal login or with a dedicated key that can only run kb serve.</desc>
       <defs>
         <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#717273"/></marker>
         <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#d90000"/></marker>
@@ -192,7 +192,7 @@
     </svg>
     </div>
 
-    <p class="note">kb authorize adds each guest key to the host's authorized_keys as command="&lt;kb&gt; serve --installation &lt;id&gt;",restrict, so the key runs nothing but kb serve. The host has no server process; ssh starts kb serve per request. A start, stop or end hook event that misses the host within 1 s stays in the guest's spool; the next such hook or kb spool --drain sends it. Curator actions run only on the host. Details: README, "Host and guests".</p>
+    <p class="note">A guest whose user already has an ssh login to the host needs no key: its login runs ~/.local/bin/kb serve --installation &lt;id&gt; directly, and setup authorizes nothing. Otherwise kb authorize adds each guest key to the host's authorized_keys as command="&lt;kb&gt; serve --installation &lt;id&gt;",restrict, so the key runs nothing but kb serve. The host has no server process; ssh starts kb serve per request. A start, stop or end hook event that misses the host within 1 s stays in the guest's spool; the next such hook or kb spool --drain sends it. Curator actions run only on the host. Details: README, "Host and guests".</p>
   </div>
 </body>
 </html>

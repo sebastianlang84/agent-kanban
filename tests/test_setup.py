@@ -6,7 +6,9 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 import sys
 import types
 import unittest
@@ -33,6 +35,33 @@ def write(path, text):
         f.write(text)
 
 
+FAKE_SETUP_SSH = r'''#!/usr/bin/env python3
+import os, subprocess, sys
+args = sys.argv[1:]
+keyed = '-i' in args
+while args and args[0].startswith('-'):
+    if args.pop(0) in ('-o', '-i'):
+        args.pop(0)
+dest, command = args[0], ' '.join(args[1:])
+with open(os.environ['FAKE_SSH_LOG'], 'a') as f:
+    f.write(' '.join(sys.argv[1:]) + '\n')
+mode = os.environ['FAKE_SSH_MODE']
+if mode == 'down':
+    sys.stderr.write('ssh: connect to host %s port 22: Connection timed out\n' % dest)
+    sys.exit(255)
+if keyed and os.environ.get('FAKE_SSH_KEY_OK'):  # the forced command rejects an empty request
+    sys.exit(1)
+if mode == 'denied' or keyed:
+    sys.stderr.write('%s: Permission denied (publickey).\n' % dest)
+    sys.exit(255)
+home = os.environ['FAKE_SSH_HOME']
+env = {'HOME': home, 'PATH': '/usr/bin:/bin', 'SSH_CONNECTION': '10.0.0.1 1 10.0.0.2 22',
+       'KB_DB': os.path.join(home, 'board.sqlite'),
+       'XDG_CONFIG_HOME': os.path.join(home, '.config')}
+sys.exit(subprocess.run(['/bin/sh', '-c', command], cwd=home, env=env).returncode)
+'''
+
+
 class SetupTest(KbCase):
     def setUp(self):
         super().setUp()
@@ -41,6 +70,20 @@ class SetupTest(KbCase):
         self.env.update(CODEX_HOME=self.h('.codex'))
         del self.env['KB_HOST']  # setup's own KB_HOST in the config file is what counts
         self.link = self.h('.local', 'bin', 'kb')
+        # An ssh to a host that refuses this user's login (FAKE_SSH_MODE=denied), does not
+        # answer (down), or lets it in (login): then it runs the remote command like sshd, in
+        # the host's home with its own kb at .local/bin/kb. A -i key login is always refused.
+        outside = tempfile.mkdtemp(prefix='kb-fake-ssh-')  # outside the tree tests compare
+        self.addCleanup(shutil.rmtree, outside, True)
+        fake = os.path.join(outside, 'fake-ssh-bin')
+        write(os.path.join(fake, 'ssh'), FAKE_SETUP_SSH)
+        os.chmod(os.path.join(fake, 'ssh'), 0o755)
+        self.host_home = os.path.join(outside, 'sshhost')
+        os.makedirs(os.path.join(self.host_home, '.local', 'bin'))
+        os.symlink(KB, os.path.join(self.host_home, '.local', 'bin', 'kb'))
+        self.env.update(FAKE_SSH_HOME=self.host_home, FAKE_SSH_MODE='denied',
+                        FAKE_SSH_LOG=os.path.join(outside, 'ssh.log'))
+        self.env['PATH'] = fake + os.pathsep + self.env['PATH']
 
     def h(self, *parts):
         return os.path.join(self.home, *parts)
@@ -84,6 +127,19 @@ class SetupTest(KbCase):
         # kb itself then uses the id setup wrote.
         self.start('someone')
         self.assertEqual(self.config()['KB_INSTALLATION'], cfg['KB_INSTALLATION'])
+
+    def test_host_links_the_windows_guest_tool_and_it_runs_through_the_link(self):
+        self.setup_kb('--host')
+        tool = self.h('.local', 'bin', 'kb-windows-guest')
+        self.assertEqual(os.path.realpath(tool),
+                         os.path.join(os.path.realpath(REPO), 'tools', 'windows-guest'))
+        r = subprocess.run(['sh', tool, 'me@boardhost'], env=self.env, cwd=self.home,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("$Board = 'me@boardhost'", r.stdout)
+        self.assertIn("$Repo = '%s'" % os.path.realpath(REPO), r.stdout)
+        self.assertIn('Make this Windows PC a guest', r.stdout)
 
     def test_host_setup_reuses_the_board_record(self):
         self.start('someone')  # a board and a config with its id
@@ -129,6 +185,62 @@ class SetupTest(KbCase):
                       % (inst, blob), auth)
         # setup is local on a guest: a rerun with KB_HOST set is not forwarded.
         self.assertIn('ok: guest key', self.setup_kb('--guest', 'me@boardhost'))
+
+    def test_guest_with_an_ssh_login_needs_no_key(self):
+        self.env['FAKE_SSH_MODE'] = 'login'
+        out = self.setup_kb('--guest', 'me@boardhost')
+        cfg = self.config()
+        self.assertEqual(cfg['KB_HOST'], 'me@boardhost')
+        self.assertRegex(cfg['KB_INSTALLATION'], r'^[0-9a-f]{16}$')
+        self.assertNotIn('KB_SSH_KEY', cfg)
+        self.assertTrue(cfg['KB_SSH'].endswith(os.path.join('fake-ssh-bin', 'ssh')))
+        self.assertNotIn('kb authorize', out)
+        self.assertIn('no guest key', out)
+        self.assertFalse(os.path.exists(self.h('.ssh')))
+        # The probe was a real kb serve request on the host, as guest calls are.
+        self.assertIn('me@boardhost .local/bin/kb serve --installation %s'
+                      % cfg['KB_INSTALLATION'], read(self.env['FAKE_SSH_LOG']))
+        self.assertTrue(os.path.exists(os.path.join(self.host_home, 'board.sqlite')))
+        self.assertIn('no guest key', self.setup_kb('--guest', 'me@boardhost'))  # idempotent
+
+    def test_a_host_that_does_not_answer_gets_no_guest_key(self):
+        self.env['FAKE_SSH_MODE'] = 'down'
+        out = self.setup_kb('--guest', 'me@boardhost', code=1)
+        self.assertIn('unreachable: ssh: connect to host me@boardhost port 22: Connection'
+                      ' timed out', out)
+        cfg = self.config()
+        self.assertNotIn('KB_HOST', cfg)  # Windows kb keeps telling the agent to set it up
+        self.assertNotIn('KB_SSH_KEY', cfg)
+        self.assertFalse(os.path.exists(self.h('.ssh')))
+        self.env['FAKE_SSH_MODE'] = 'login'  # the next run, with the host up
+        self.assertIn('no guest key', self.setup_kb('--guest', 'me@boardhost'))
+
+    def test_a_guest_key_that_logs_in_is_kept(self):
+        self.setup_kb('--guest', 'me@boardhost')
+        key = self.config()['KB_SSH_KEY']
+        self.env.update(FAKE_SSH_MODE='login', FAKE_SSH_KEY_OK='1')
+        out = self.setup_kb('--guest', 'me@boardhost')
+        self.assertIn('logs in; kept', out)
+        self.assertEqual(self.config()['KB_SSH_KEY'], key)
+
+    def test_a_recorded_ssh_that_is_gone_is_found_again(self):
+        self.env['FAKE_SSH_MODE'] = 'login'
+        self.setup_kb('--guest', 'me@boardhost')
+        path = self.h('.config', 'agent-kanban', 'config')
+        text = read(path).replace(self.config()['KB_SSH'], '/nonexistent/ssh')
+        write(path, text)
+        self.assertIn('write KB_SSH=', self.setup_kb('--guest', 'me@boardhost'))
+        self.assertTrue(os.path.isfile(self.config()['KB_SSH']))
+        self.assertEqual(read(path).count('KB_SSH='), 1)
+
+    def test_a_guest_key_that_does_not_log_in_gives_way_to_the_login(self):
+        self.setup_kb('--guest', 'me@boardhost')  # login refused: a guest key, not authorized
+        self.assertIn('KB_SSH_KEY', self.config())
+        self.env['FAKE_SSH_MODE'] = 'login'
+        out = self.setup_kb('--guest', 'me@boardhost')
+        self.assertIn('drop KB_SSH_KEY=', out)
+        self.assertNotIn('KB_SSH_KEY', self.config())
+        self.assertNotIn('kb authorize', out)
 
     def test_no_terminal_needs_a_role(self):
         r = self.kb('setup')

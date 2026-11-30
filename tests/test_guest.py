@@ -42,29 +42,38 @@ if mode == 'down':
 if mode == 'slow':
     time.sleep(10)
 host = json.load(open(os.environ['FAKE_SSH_HOST_ENV']))
-blob = open(key + '.pub').read().split()[1]
-auth = os.path.join(host['HOME'], '.ssh', 'authorized_keys')
-for line in open(auth):
-    if blob in line.split():
-        m = re.match(r'command="([^"]*)"', line)
-        break
+if key is None:  # the user's normal login: its shell runs the requested command
+    if os.environ.get('FAKE_SSH_PLAIN') != '1':
+        sys.stderr.write('%s: Permission denied (publickey).\n' % dest)
+        sys.exit(255)
+    command = requested
 else:
-    m = None
-if not m:
-    sys.stderr.write('%s: Permission denied (publickey).\n' % dest)
-    sys.exit(255)
-host.update(SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22', SSH_ORIGINAL_COMMAND=requested)
+    blob = open(key + '.pub').read().split()[1]
+    auth = os.path.join(host['HOME'], '.ssh', 'authorized_keys')
+    for line in open(auth):
+        if blob in line.split():
+            m = re.match(r'command="([^"]*)"', line)
+            break
+    else:
+        m = None
+    if not m:
+        sys.stderr.write('%s: Permission denied (publickey).\n' % dest)
+        sys.exit(255)
+    command = m.group(1)
+host.update(SSH_CONNECTION='127.0.0.1 40000 127.0.0.1 22')
+if key is not None:  # sshd sets it only under a forced command
+    host.update(SSH_ORIGINAL_COMMAND=requested)
 os.chdir(host['HOME'])
 if mode == 'ack255':  # the host answers, then the connection drops
-    r = subprocess.run(['/bin/sh', '-c', m.group(1)], env=host, stdout=subprocess.PIPE)
+    r = subprocess.run(['/bin/sh', '-c', command], env=host, stdout=subprocess.PIPE)
     sys.stdout.buffer.write(r.stdout)
     sys.stderr.write('Connection to %s closed by remote host.\n' % dest)
     sys.exit(255)
 if mode == 'hang':  # deliver, then hang: the host commits, its answer never arrives
-    subprocess.run(['/bin/sh', '-c', m.group(1)], env=host, stdout=subprocess.DEVNULL)
+    subprocess.run(['/bin/sh', '-c', command], env=host, stdout=subprocess.DEVNULL)
     time.sleep(10)
     sys.exit(0)
-os.execve('/bin/sh', ['sh', '-c', m.group(1)], host)
+os.execve('/bin/sh', ['sh', '-c', command], host)
 '''
 
 
@@ -238,13 +247,60 @@ class ForwardingTest(GuestCase):
 
     def test_guest_without_installation_or_key(self):
         g = self.make_guest('laptop')
-        for missing in ('KB_INSTALLATION', 'KB_SSH_KEY'):
-            env = dict(g)
-            del env[missing]
+        for env in ({k: v for k, v in g.items() if k != 'KB_INSTALLATION'},
+                    dict(g, KB_SSH_KEY=g['KB_SSH_KEY'] + '.missing')):
             r = self.kb('board', env=env)
             self.assertEqual(r.returncode, 3)
             self.assertIn('run kb setup', r.stderr)
+        # Without a key of its own the guest tries its normal login, which this host refuses.
+        r = self.kb('board', env={k: v for k, v in g.items() if k != 'KB_SSH_KEY'})
+        self.assertEqual(r.returncode, 3)
+        self.assertIn('board host boardhost unreachable', r.stderr)
         self.assertFalse(os.path.exists(g['KB_DB']))
+
+
+class PlainLoginTest(GuestCase):
+    """A guest without its own key: its normal ssh login runs the host's kb serve."""
+
+    def setUp(self):
+        super().setUp()
+        bindir = os.path.join(self.home, '.local', 'bin')
+        os.makedirs(bindir, exist_ok=True)
+        os.symlink(KB, os.path.join(bindir, 'kb'))
+
+    def plain_guest(self):
+        g = self.make_guest('unused')
+        del g['KB_SSH_KEY']
+        g['FAKE_SSH_PLAIN'] = '1'
+        return g
+
+    def test_commands_and_hooks_reach_the_board_as_this_installation(self):
+        g = self.plain_guest()
+        tok = self.ok('start', '--as', 'winpc', env=g)
+        tid = self.ok('add', '--claim', "it's $(x) plain", '--repo', 'r', '--session', tok,
+                      env=g)
+        self.assertEqual(self.query('SELECT title, status FROM ticket WHERE id=?', tid),
+                         [("it's $(x) plain", 'doing')])
+        self.assertEqual(self.query('SELECT installation FROM session WHERE token=?', tok),
+                         [(g['KB_INSTALLATION'],)])
+        self.assertIn('winpc', self.ok('whoami', '--session', tok, env=g))
+        # A leading --session works as on the host; it hides no host-only command.
+        self.assertIn('winpc', self.ok('--session', tok, 'whoami', env=g))
+        self.assertIn('winpc', self.ok('--session=%s' % tok, 'whoami', env=g))
+        r = self.serve(self.request(['--session', tok, 'recover']))
+        self.assertIn("'recover' is not allowed from a guest", r.stderr.decode())
+        payload = json.dumps({'session_id': 'plain-1', 'cwd': self.tmp})
+        r = self.kb('hook', 'start', '--harness', 'claude', env=g, stdin=payload)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.query("SELECT count(*) FROM session WHERE installation=?"
+                                    " AND harness='claude'", g['KB_INSTALLATION']), [(1,)])
+        self.assertFalse(os.path.exists(g['KB_DB']))
+
+    def test_the_host_still_refuses_what_a_guest_may_not_do(self):
+        g = self.plain_guest()
+        r = self.kb('start', '--as', 'curator', env=g)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('not allowed from a guest', r.stderr)
 
     def test_config_file_and_empty_host_forces_local(self):
         g = self.make_guest('laptop')

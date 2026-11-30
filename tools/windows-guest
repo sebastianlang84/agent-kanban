@@ -1,9 +1,10 @@
 #!/bin/sh
 # Print tools/windows-guest.ps1 with this board host's values, for a Windows PC to run:
-#   ssh <user>@<this host> <this checkout>/tools/windows-guest [<ssh-dest>] | Out-String | iex
+#   ssh <user>@<this host> .local/bin/kb-windows-guest [<ssh-dest>] | Out-String | iex
+# (kb setup --host links it there; <this checkout>/tools/windows-guest works as well)
 # <ssh-dest>: how the PCs reach this host, as KB_HOST; default <user>@<short host name>.
 set -e
-repo=$(cd "$(dirname "$0")/.." && pwd -P)
+repo=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd -P)  # also via ~/.local/bin/kb-windows-guest
 kb=$HOME/.local/bin/kb
 [ -x "$kb" ] || kb=$repo/kb
 db=$(cd "$repo" && python3 -I -c 'import sys; sys.path.insert(0, "."); import kb; print(kb.board_file())')

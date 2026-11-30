@@ -3,7 +3,9 @@
 A machine set up as a guest (`kb setup --guest <ssh-dest>`) runs every `kb` command unchanged, as
 described in `SKILL.md`; this file does not apply to it. This file covers a machine that reaches the
 host only over plain ssh, without guest setup: how its session gets and keeps an identity, how
-requests reach the right machine, and how it hears about replies.
+requests reach the right machine, and how it hears about replies. A machine that has kb and an
+ssh login to the host is better set up as a guest: `kb setup --guest <ssh-dest>` uses that login,
+needs no key and no authorization, and the session needs no token.
 
 `<host>` below is the ssh destination of the board host. Non-interactive ssh may not have the
 directory of `kb` on its `PATH`; call it by its absolute path on the host (for example

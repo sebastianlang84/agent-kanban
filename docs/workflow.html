@@ -176,7 +176,7 @@
       <text x="676" y="464" fill="#717273" font-size="8" font-family="'Geist', sans-serif">Write or read</text>
     </svg>
 
-    <p class="note">Hooks write silently and never block. The agent needs no token: kb resolves the session from the harness session id. Windows sessions over ssh have no id and use kb start --as &lt;name&gt; plus --session &lt;token&gt;. Details: docs/workflow.md.</p>
+    <p class="note">Hooks write silently and block only a git push in a repository listed in KB_GUARD_BLOCK. The agent needs no token: kb resolves the session from the harness session id. Windows sessions over ssh have no id and use kb start --as &lt;name&gt; plus --session &lt;token&gt;. Details: docs/workflow.md.</p>
   </div>
 </body>
 </html>

@@ -17,7 +17,8 @@ skill [`skills/using-kb/SKILL.md`](../skills/using-kb/SKILL.md).
 | 7 | curator | reads the board and its flags | `kb board` · `kb show <id>` |
 
 Step 1 is not required for correctness: a session without a row registers itself on its first `kb`
-call. Steps 4 and 6 only record. No hook blocks; only the start, prompt and guard hooks add
+call. Steps 4 and 6 only record. Only the guard hook can block, and only a `git push` in a
+repository the host config lists in `KB_GUARD_BLOCK`; the start, prompt and guard hooks add
 context (see Hooks).
 
 Live start hooks release idle `doing` claims after 7 days and idle `blocked` claims after
@@ -167,14 +168,49 @@ request to `curator`, it adds one line to the model's context
 `approval` label and a reply after its last reopen. It counts while open, or when done
 with a close note after the last reopen and within the past hour (including the boundary).
 Abandoned requests and later comments do not extend this window. Command approval still
-uses the validity rules under [Approvals](#approvals). It never blocks or asks. It reads the command in-process first and opens the
-board only for a match; a session unknown to the board, a held ticket or any error gives no
-output. The first 64 KiB of the command are read as shell words and split into simple commands
+uses the validity rules under [Approvals](#approvals). It never asks and blocks only as below. It reads the command in-process first and opens the
+board only for a match; a session unknown to the board, a held ticket (outside a
+blocked push) or any error gives no output. The first 64 KiB of the command are read as shell words and split into simple commands
 at unquoted `;`, `&`, `|`, `(` and `)`; `$( )` and backtick bodies are read too, also inside a
 heredoc that expands them, other heredoc bodies are skipped. So `cd x && git commit`,
 `if git push; then`, `2>/dev/null git push`, `timeout 30s git push` and `x="$(git push)"`
 count while `echo "git push"`, `git commit-tree`, `git merge-base` and `docker compose logs up`
 do not. Not seen: commands inside `bash -c`, `eval` or an alias. pi has no guard hook.
+
+Blocking push: `KB_GUARD_BLOCK=<repo>,<repo>` in the host config file (`~/.config/agent-kanban/config`;
+the environment never sets it, so a session cannot switch it off) turns the guard's `git push`
+warning into a denial for those repositories (PreToolUse `permissionDecision: deny`, read by
+Claude Code and codex). This applies to every push in the command, also one after a commit.
+Each push runs in a directory kb resolves from the hook's cwd, `cd <dir>` (inside `( )` only
+until its `)`) and `git -C <dir>`; its repository is the main checkout's name. In a listed
+repository a push passes only when:
+
+- kb can tell where it runs: no `cd` to a variable or `-`, no `pushd`/`popd`, not inside `$( )`,
+  backticks or an expanding heredoc, and not after a quote or `$( )` that spans lines (such as a
+  multi-line commit message; there `git ... push` text after the quote closes, or inside an
+  open `$( )` or backtick, counts as such a push, while quoted text and heredoc bodies do not);
+- it runs as its own command: nothing but `cd` and other pushes before it in the call, since a
+  commit, merge, pull, checkout or script before it could change what it sends;
+- it sends nothing but HEAD or the current branch: refspec sources `HEAD`, `@` or the branch, no
+  options such as all, mirror, tags or delete, no git global option but `-C`, no `GIT_*` variable;
+  a push without refspec only when neither `push.default=matching` nor `remote.<name>.push` is set;
+- an open approval request to `curator` opened by a session of the same name (so a restarted
+  session keeps it) has a current approval, as for `kb approval <id>`, bound to that directory's
+  code state: HEAD plus uncommitted changes.
+
+A held ticket, an unbound approval (`sudo`, `--commit none`) or another name's approval does not
+unlock a push; a new commit, amend, rebase, uncommitted change or later note voids the approval.
+`git commit`, `git merge` and `docker compose up` keep the warning; so do pushes in unlisted
+repositories and guest sessions, because the host cannot see a guest's worktree. A hook error,
+including a check that takes over 3 s, never blocks: the push proceeds and the error goes to
+`hook-errors.log`. kb compares HEAD first and builds the tree of uncommitted changes only when
+HEAD matches an approval; a timeout in that tree step lets through only approved commits, an
+earlier one any push. A request
+filed with uncommitted changes binds to them: commit first, then file. The guard is a guard rail,
+not a security boundary: `bash -c`, `eval`, aliases, scripts, text past 64 KiB,
+`cd "$DIR"` from an unlisted cwd into a listed repository, a session unknown to the board and
+plain terminals pass unchecked. Tag pushes and branch deletes in a listed repository are always
+denied in a harness; the curator runs them in a plain terminal.
 
 Hooks always exit 0; only the start, prompt and guard hooks print. The start hook names the
 session (`kb: this session is <name> ...`), lists open unclaimed requests to that name that an
@@ -234,7 +270,7 @@ git lookup, the spool scan, ssh connect and authentication, and the host's run.
   again; it stays on `kb board --to <name>`.
 - Guard: live only, like prompt. A guest connects only for a guarded command and sends the
   host the matched command class, never the command itself. On a timeout or failure it prints
-  nothing.
+  nothing. `KB_GUARD_BLOCK` never blocks a guest's push; it gets the warning.
 
 ## Approvals
 

@@ -1251,15 +1251,20 @@ def cmd_decide(args):
 STATE_RE = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?(\+[0-9a-f]{40}([0-9a-f]{24})?)?')
 
 
-def code_state(cwd=None):
+def code_state(cwd=None, timeout=60):
     """HEAD of the git worktree around cwd, plus the tree of its uncommitted state, or ''.
 
     The tree covers tracked changes and untracked files that are not ignored, built in a
     throwaway index so the real one stays untouched. When it cannot be built, the state is
-    marked unknown, which never matches: a failed check rejects instead of passing."""
+    marked unknown, which never matches: a failed check rejects instead of passing.
+    timeout bounds all git calls together."""
+    deadline = time.monotonic() + timeout
+
+    def left(cap=None):
+        return max(0.05, min(cap or timeout, deadline - time.monotonic()))
     cwd = cwd or os.getcwd()
-    head = git(cwd, 'rev-parse', '--verify', 'HEAD')
-    top = head and git(cwd, 'rev-parse', '--show-toplevel')
+    head = git(cwd, 'rev-parse', '--verify', 'HEAD', timeout=left(10))
+    top = head and git(cwd, 'rev-parse', '--show-toplevel', timeout=left(10))
     if not top:
         return ''
     tmp = tempfile.mkdtemp(prefix='kb-state-')
@@ -1268,7 +1273,8 @@ def code_state(cwd=None):
     try:
         for cmd in (['read-tree', head], ['add', '-A'], ['write-tree']):
             r = subprocess.run(['git', '-C', top] + cmd, env=env, stdout=subprocess.PIPE,
-                               stderr=subprocess.DEVNULL, universal_newlines=True, timeout=60)
+                               stderr=subprocess.DEVNULL, universal_newlines=True,
+                               timeout=left())
             if r.returncode != 0:
                 break
             tree = r.stdout.strip() if cmd[0] == 'write-tree' else None
@@ -1278,7 +1284,8 @@ def code_state(cwd=None):
         shutil.rmtree(tmp, ignore_errors=True)
     if not tree:
         return head + '+unknown'
-    return head if tree == git(top, 'rev-parse', head + '^{tree}') else head + '+' + tree
+    return head if tree == git(top, 'rev-parse', head + '^{tree}', timeout=left(10)) \
+        else head + '+' + tree
 
 
 def is_approval_request(rtype, to, labels):
@@ -1328,18 +1335,29 @@ def approval_commit(args, labels):
     return value
 
 
-def cmd_approval(args):
-    conn = connect()
-    conn.execute('BEGIN')  # one snapshot for decision, notes, request and restore metadata
+def current_approval(conn, ticket_id):
+    """The text of the curator's current approval of an open request, or None.
+
+    Current means: the latest decision approves, no note followed it, the request is still
+    open, and its revision and restore generation are those the curator decided on."""
     row = conn.execute('SELECT d.verdict, d.rev, d.note_id, d.scope, n.text, t.status'
                        ' FROM decision d JOIN note n ON n.id=d.note_id'
                        ' JOIN ticket t ON t.id=d.ticket_id WHERE d.ticket_id=?'
-                       ' ORDER BY d.id DESC LIMIT 1', (args.id,)).fetchone()
+                       ' ORDER BY d.id DESC LIMIT 1', (ticket_id,)).fetchone()
     if not row or row[0] != 'approve' or row[5] not in OPEN or recovering(conn) \
             or row[3] != restore_generation(conn) \
             or conn.execute('SELECT max(id) FROM note WHERE ticket_id=?',
-                            (args.id,)).fetchone()[0] != row[2] \
-            or ticket_rev(conn, args.id, before_note=row[2]) != row[1]:
+                            (ticket_id,)).fetchone()[0] != row[2] \
+            or ticket_rev(conn, ticket_id, before_note=row[2]) != row[1]:
+        return None
+    return row[4]
+
+
+def cmd_approval(args):
+    conn = connect()
+    conn.execute('BEGIN')  # one snapshot for decision, notes, request and restore metadata
+    text = current_approval(conn, args.id)
+    if text is None:
         raise Rejected('no current approval for ticket %d' % args.id)
     commit = conn.execute('SELECT commit_sha FROM ticket WHERE id=?', (args.id,)).fetchone()[0]
     if commit:
@@ -1350,7 +1368,7 @@ def cmd_approval(args):
             raise Rejected('no current approval for ticket %d: code changed since approval;'
                            ' run it in the worktree the request was filed from, or file a new'
                            ' request for the current code' % args.id)
-    print(row[4])
+    print(text)
 
 
 def transition(args, action, sql, params, kind, default_text):
@@ -2136,8 +2154,11 @@ def hook_event(args, raw):
         raise UsageError('no session id in hook input')
     if args.event == 'guard' and values[2] not in ('',) + GUARD_CLASSES:
         raise UsageError('unknown guarded command %r' % values[2][:40])
+    command = data['tool_input'].get('command', '') \
+        if isinstance(data.get('tool_input'), dict) else ''
     return {'harness': args.harness, 'hsid': values[0].strip(), 'event': args.event,
-            'cwd': values[1], 'source': values[2]}
+            'cwd': values[1], 'source': values[2],
+            'command': command if isinstance(command, str) else ''}
 
 
 HINT_LIMIT = 5  # items per kind in one hint; the rest waits for the next prompt
@@ -2541,9 +2562,10 @@ def option_end(words, i, value_options):
     return i
 
 
-def guarded(tokens):
-    """The class in GUARD_CLASSES that one simple command (its tokens) runs, or ''."""
-    words, skip, program, timeout = [], False, False, False
+def command_words(tokens):
+    """(VAR=value words, words from the program on) of one simple command, without
+    redirections, GUARD_PREFIXES and timeout with its duration."""
+    assigned, words, skip, program, timeout = [], [], False, False, False
     for t in tokens:  # words without redirections; VAR=value words and prefixes before it
         if skip:
             skip = False
@@ -2556,9 +2578,17 @@ def guarded(tokens):
             timeout = t[1].startswith('-')
         elif t[1] == 'timeout':
             timeout = True
-        elif not (ASSIGNMENT_RE.match(t[1]) or t[1] in GUARD_PREFIXES):
+        elif ASSIGNMENT_RE.match(t[1]):
+            assigned.append(t[1])
+        elif t[1] not in GUARD_PREFIXES:
             words.append(t[1])
             program = True
+    return assigned, words
+
+
+def guarded(tokens):
+    """The class in GUARD_CLASSES that one simple command (its tokens) runs, or ''."""
+    words = command_words(tokens)[1]
     if not words:
         return ''
     prog = re.split(r'[\\/]', words[0])[-1].lower()
@@ -2650,6 +2680,296 @@ def guard_warning(cls):
                                               'additionalContext': text}})
 
 
+GUARD_BLOCK_BUDGET = 3.0  # seconds for the push check; the harnesses kill the hook at 5
+# git push options that change neither what is pushed nor where from; -o takes a value.
+PUSH_FLAGS = ('-u', '--set-upstream', '-q', '--quiet', '-v', '--verbose', '--porcelain',
+              '--progress', '--no-progress', '-n', '--dry-run', '-f', '--force', '--no-verify',
+              '--verify', '--atomic', '--no-atomic', '--force-if-includes',
+              '--no-force-if-includes', '--no-signed', '-4', '-6', '--ipv4', '--ipv6')
+PUSH_SHORT = 'uqvnf46'  # combined short flags such as -uq
+
+
+def guard_blocked_repos():
+    """Repositories the host config file lists in KB_GUARD_BLOCK. Only the host file turns
+    blocking on; the environment never does, so the session it blocks cannot switch it off."""
+    return {r.strip() for r in read_config().get('KB_GUARD_BLOCK', '').split(',') if r.strip()}
+
+
+def cd_target(cur, args):
+    """The directory after `cd args` from cur, or None when it cannot be known."""
+    args = [a for a in args if a not in ('-L', '-P', '--')]
+    target = args[0] if args else '~'
+    if cur is None or '$' in target or target == '-' or len(args) > 1:
+        return None
+    return os.path.normpath(os.path.join(cur, os.path.expanduser(target)))
+
+
+def push_simple(cur, assigned, words):
+    """(directory or None, checkable, refspec sources) of one `git ... push ...`.
+
+    Checkable: no GIT_* variable, no global option but -C, only options in PUSH_FLAGS (plus
+    --force-with-lease and -o), and refspec sources without $. push_sources checks later that
+    the sources name HEAD or the current branch."""
+    ok = not any(a.startswith('GIT_') for a in assigned)
+    i = 1
+    while words[i] != 'push':
+        if words[i] == '-C' and i + 1 < len(words) and '$' not in words[i + 1]:
+            if cur is not None:
+                cur = os.path.normpath(os.path.join(cur, os.path.expanduser(words[i + 1])))
+            i += 2
+        elif words[i] == '-C':
+            cur, i = None, i + 2
+        else:
+            ok, i = False, i + (2 if words[i] in GIT_VALUE_OPTIONS else 1)
+    rest, positional, i = words[i + 1:], [], 0
+    while i < len(rest):
+        w = rest[i]
+        if w == '--':
+            positional += rest[i + 1:]
+            break
+        if w in ('-o', '--push-option'):
+            i += 1
+        elif w.startswith('--force-with-lease') or w.startswith('--push-option='):
+            pass
+        elif w.startswith('-') and w not in PUSH_FLAGS and not (
+                len(w) > 1 and w[1] != '-' and all(c in PUSH_SHORT for c in w[1:])):
+            ok = False
+        elif not w.startswith('-'):
+            positional.append(w)
+        i += 1
+    refs = [r.lstrip('+').split(':', 1)[0] for r in positional[1:]]
+    if any(not r or '$' in r for r in refs):
+        ok = False
+    return cur, ok, refs
+
+
+PUSH_TEXT_RE = re.compile(r'\bgit\b[^\n]*?\bpush\b')
+
+
+HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
+
+
+def scan_quotes(line, quote='', depth=0, stop=False):
+    """(quote, depth, end, opened) after reading line from the given state: quote is the open
+    quote character or '', depth counts open $( ) as 2 and backticks as 1. With stop, reading
+    ends at the first point where nothing is open any more and end is the index after it;
+    else end is None. opened is the index where the last opening from a closed state began.
+    A rough reading: enough to tell whether a line leaves something open."""
+    i, n, opened = 0, len(line), 0
+    while i < n:
+        c = line[i]
+        if not quote and not depth:
+            opened = i
+        if c == '\\' and quote != "'":
+            i += 2
+            continue
+        if quote == "'":
+            quote = '' if c == "'" else quote
+        elif c == '"':
+            quote = '' if quote == '"' else '"'
+        elif c == "'" and not quote:
+            quote = "'"
+        elif c == '`':
+            depth += -1 if depth % 2 else 1  # an odd count: inside backticks
+        elif line.startswith('$(', i):
+            depth, i = depth + 2, i + 1
+        elif c == ')' and depth >= 2:
+            depth -= 2
+        elif c == '#' and not quote and not depth and (i == 0 or line[i - 1] in ' \t;&|('):
+            break
+        i += 1
+        if stop and not quote and not depth:
+            return quote, depth, i, opened
+    return quote, depth, None, opened
+
+
+def after_open(lines, at, opened):
+    """(inside, after) for the quote or $( ) that lines[at] leaves open from index opened:
+    the text inside it up to its close, and the text that runs after it (the rest of the
+    closing line and all later lines). Bodies of heredocs opened inside it (the usual commit
+    message form) are left out of both. When it never closes, both are the whole text from
+    lines[at]."""
+    quote, depth = scan_quotes(lines[at])[:2]
+    inside = [lines[at][opened:]]
+    delims = [m.group(2) for m in HEREDOC_RE.finditer(lines[at])]
+    for j in range(at + 1, len(lines)):
+        if delims:
+            if lines[j].strip() == delims[0]:
+                delims.pop(0)
+            continue
+        quote, depth, end, _ = scan_quotes(lines[j], quote, depth, stop=True)
+        if end is not None:
+            return ('\n'.join(inside + [lines[j][:end]]),
+                    '\n'.join([lines[j][end:]] + lines[j + 1:]))
+        inside.append(lines[j])
+        delims = [m.group(2) for m in HEREDOC_RE.finditer(lines[j])]
+    rest = '\n'.join(lines[at:])
+    return rest, rest
+
+
+def push_plan(command, cwd):
+    """([(directory or None, checkable, refspec sources)] of each git push in a shell command,
+    whether the text after a multi-line quote was judged instead of read).
+
+    Lines are read as in guard_class; `cd <dir>` moves the directory for later commands, a
+    cd inside ( ) only until its ), a cd to an unknown place and pushd/popd make it unknown.
+    A push inside $( ), backticks or an expanding heredoc body counts with an unknown
+    directory. A push is checkable only when nothing but cd and other pushes runs before it
+    in the command: anything else (commit, merge, pull, checkout, a script) may change what
+    it sends after the hook ran. Once a quote or $( ) stays open past a line end (a commit
+    message over several lines), `git ... push` text after it closes (after_open), or inside
+    it when a $( ) or backtick is open, counts as a push in an unknown place: kb no longer
+    knows what runs."""
+    cur = os.path.abspath(cwd) if os.path.isdir(cwd) else None
+    plan, heredocs, stack, before = [], [], [], False  # before: another command ran first
+    lines = command[:GUARD_SCAN_MAX].replace('\\\n', '').splitlines()
+    for at, line in enumerate(lines):
+        if heredocs:
+            if line.lstrip('\t') == heredocs[0][0]:
+                heredocs.pop(0)
+            elif heredocs[0][1] and any(push_plan(b, '')[0]
+                                        for b in body_substitutions(line)):
+                plan.append((None, False, []))
+            continue
+        quote, depth, _, opened = scan_quotes(line)
+        tail = None
+        if quote or depth:  # read the line up to the open quote; judge the text after it
+            inside, tail = after_open(lines, at, opened)
+            if depth:  # a $( ) or backtick body runs as commands; quoted text does not
+                tail = inside + '\n' + tail
+            line = line[:opened]
+        tokens, subs = shell_tokens(line)
+        if any(guard_line(b, 1)[0] for b in subs):
+            before = True  # a guarded command inside $( ) runs before the rest of the line
+        if any(push_plan(b, '')[0] for b in subs):
+            plan.append((None, False, []))
+        simple = []
+        for k, t in enumerate(tokens + [('op', ';')]):
+            if t[0] == 'op' and t[1].endswith('<<') and not t[1].endswith('<<<') \
+                    and k + 1 < len(tokens) and tokens[k + 1][0] == 'w':
+                heredocs.append((tokens[k + 1][1].lstrip('-'), not tokens[k + 1][2]))
+            if t[0] == 'w' or any(c in '<>' for c in t[1]):
+                simple.append(t)
+                continue
+            assigned, words = command_words(simple)
+            simple = []
+            if words and words[0] == 'cd':
+                cur = cd_target(cur, words[1:])
+            elif words and words[0] in ('pushd', 'popd'):
+                cur = None
+            elif words and guarded([('w', w, False) for w in words]) == 'git push':
+                d, ok, refs = push_simple(cur, assigned, words)
+                plan.append((d, ok and not before, refs))
+            elif words or assigned:
+                before = True
+            for c in t[1] if t[0] == 'op' else '':
+                if c == '(':
+                    stack.append(cur)
+                elif c == ')' and stack:
+                    cur = stack.pop()
+        if tail is not None:
+            if PUSH_TEXT_RE.search(tail):
+                plan.append((None, False, []))
+            return plan, True
+    return plan, False
+
+
+def guard_git(cwd, deadline, *args):
+    """git within the push check's budget; past it the check raises, which never blocks."""
+    out = git(cwd, *args, timeout=max(0.05, deadline - time.monotonic()))
+    guard_in_time(deadline)
+    return out
+
+
+def guard_in_time(deadline):
+    if time.monotonic() > deadline:
+        raise TimeoutError('push check took over %g s' % GUARD_BLOCK_BUDGET)
+
+
+def push_sources(d, refs, deadline):
+    """True when the refspec sources name only HEAD or the current branch; without refspecs,
+    when no push.default=matching or remote.*.push config widens what git pushes."""
+    if not refs:
+        return guard_git(d, deadline, 'config', '--get', 'push.default') != 'matching' and \
+            not guard_git(d, deadline, 'config', '--get-regexp', r'^remote\..*\.push$')
+    branch = guard_git(d, deadline, 'symbolic-ref', '--quiet', '--short', 'HEAD')
+    return all(r in ('HEAD', '@') or bool(branch and r in (branch, 'refs/heads/' + branch))
+               for r in refs)
+
+
+def guard_push_denial(conn, token, name, command, cwd, source):
+    """The reason to deny a git push, '' to let it run, or None when it touches no listed
+    repository (the warning rule applies then).
+
+    Each push in the command runs in a directory resolved from the hook's cwd, cd and -C.
+    In a repository the host config lists, it needs a checkable form (push_simple,
+    push_sources) and a current curator approval of an open approval request that a session
+    of this name opened, bound to that directory's code state (HEAD plus uncommitted
+    changes, as kb approval checks). A push in an unknown directory counts as one in the
+    hook's cwd. Past GUARD_BLOCK_BUDGET the check raises: logged, never blocking."""
+    blocked = guard_blocked_repos()
+    if not blocked:
+        return None
+    checked = False
+    deadline = time.monotonic() + GUARD_BLOCK_BUDGET
+    repos = {}
+
+    def repo_of(d):
+        if d not in repos:
+            repos[d] = repo_from_common(guard_git(
+                d, deadline, 'rev-parse', '--path-format=absolute', '--git-common-dir')) \
+                if d and os.path.isdir(d) else ''
+        return repos[d]
+    here = os.path.abspath(cwd) if os.path.isdir(cwd) else None
+    plan, judged = push_plan(command, cwd)
+    if not plan and not judged and source == 'git push':  # a push the plan cannot place
+        plan = [(None, False, [])]
+    for d, ok, refs in plan:
+        if d is not None and not os.path.isdir(d):
+            d = None  # cd into a missing directory fails; the push runs where the shell is
+        repo = repo_of(d if d else here)
+        if repo not in blocked:
+            continue
+        checked = True
+        if d is None:
+            return ('kb: git push blocked in %s (KB_GUARD_BLOCK in the host config): kb cannot'
+                    ' tell where or after what this push runs. Push from the approved worktree'
+                    ' with git push <remote> HEAD:<branch> as its own command.' % repo)
+        if not ok or not push_sources(d, refs, deadline):
+            return ('kb: git push blocked in %s (KB_GUARD_BLOCK in the host config): kb checks'
+                    ' only a push of HEAD or the current branch, run as its own command (nothing'
+                    ' but cd before it), with no option that widens it (all, mirror, tags,'
+                    ' delete), no other refspec and no git option but -C. Push with'
+                    ' git push <remote> HEAD:<branch> alone.' % repo)
+        rows = conn.execute(
+            "SELECT t.id, t.commit_sha FROM ticket t JOIN session s ON s.token=t.opener"
+            " WHERE (t.opener=? OR s.name=?) AND t.type='request' AND t.addressee=?"
+            " AND instr(',' || t.labels || ',', ',approval,')>0 AND t.commit_sha!=''"
+            ' AND t.status IN (%s)' % ','.join('?' * len(OPEN)),
+            (token, name, CURATOR) + tuple(OPEN)).fetchall()
+        approved = {commit for tid, commit in rows if current_approval(conn, tid) is not None}
+        head = approved and guard_git(d, deadline, 'rev-parse', '--verify', 'HEAD')
+        if head and any(c.split('+')[0] == head for c in approved):
+            # The pushed commits are approved ones; the tree check below binds uncommitted
+            # changes too, as kb approval does. A timeout there is logged and never blocks.
+            state = code_state(d, timeout=max(0.05, deadline - time.monotonic()))
+            guard_in_time(deadline)
+            if state in approved and not state.endswith('+unknown'):
+                continue
+        return guard_denial('git push', repo)
+    return '' if checked else None
+
+
+def guard_denial(cls, repo):
+    """The reason for a push without a matching approval."""
+    return ('kb: %s blocked in %s (KB_GUARD_BLOCK in the host config): no open approval'
+            ' request to curator opened by a session of this name has a current approval bound'
+            ' to the code state the push runs in (HEAD plus uncommitted changes). Commit first;'
+            ' when the code is final, file kb add --type request --to curator --label approval'
+            ' "<what>" --note "<command>" in that worktree; push from there once'
+            ' kb approval <id> exits 0 there.' % (cls, repo))
+
+
 def guard_has_work(conn, token):
     """Tracked work includes the session's own answered approval requests to the curator."""
     t = now()
@@ -2669,12 +2989,29 @@ def guard_has_work(conn, token):
 def run_hook(args):
     """kb hook on this machine; through kb serve only `prompt` and `guard` reach here."""
     ev = hook_event(args, hook_input(args))
-    if ev['event'] == 'guard' and not ev['source']:
+    if ev['event'] == 'guard' and not ev['source'] and not (
+            GUEST is None and 'push' in ev['command'] and guard_blocked_repos()):
         return  # the prefilter: most shell calls never open the database
     conn = connect(HOOK_BUSY_MS)
     if ev['event'] == 'guard':  # read only; an unknown session gets no warning
         row = find_harness_session(conn, installation(conn), ev['harness'], ev['hsid'])
-        if row is not None and not guard_has_work(conn, row[0]):
+        if row is None:
+            return
+        # Blocking needs the worktree's code state, which the host sees only for its own
+        # sessions; a guest's guarded command keeps the warning.
+        reason = None  # a push after a commit in one command is classed git commit
+        if GUEST is None and ('git push' in ev['source'] or 'push' in ev['command']):
+            reason = guard_push_denial(conn, row[0], row[1], ev['command'], ev['cwd'],
+                                       ev['source'])
+        if reason is not None:
+            if reason:  # Claude Code and codex both read this; codex rejects unknown fields,
+                # so hookSpecificOutput carries exactly these three
+                sys.stdout.write(json.dumps({'hookSpecificOutput': {
+                    'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
+                    'permissionDecisionReason': reason}}) + '\n')
+                sys.stdout.flush()
+            return
+        if ev['source'] and not guard_has_work(conn, row[0]):
             sys.stdout.write(guard_warning(ev['source']) + '\n')
             sys.stdout.flush()
         return
@@ -2845,7 +3182,7 @@ def hook_parser():
 
 def hook_main(argv):
     """kb hook: always exit 0; errors go to hook-errors.log. Only `start` (board context),
-    `prompt` (its hints) and `guard` (its warning) print. KB=0 or BRAIN_SESSION_CONTEXT=0
+    `prompt` (its hints) and `guard` (its warning or push denial) print. KB=0 or BRAIN_SESSION_CONTEXT=0
     turns the hooks off for automated runs; touching hook-debug.log beside the database logs
     which hooks fire (event and payload keys, never prompt text)."""
     try:
@@ -4970,7 +5307,11 @@ session and new replies to its requests; the harness adds that text to the promp
 `kb hook guard --harness <h>` (PreToolUse on the Bash tool) adds a one-line warning to the
 model's context when a shell call runs git commit, merge or push or docker compose up while
 the session holds no doing/blocked ticket or own answered approval request to curator
-(open or closed within one hour); it never blocks the call.
+(open or closed within one hour). It blocks only git push on the host in a repository the host
+config file lists in KB_GUARD_BLOCK=<repo>,...: the push must run as its own command, send
+only HEAD or the current branch from a directory kb can resolve, and an open approval request to
+curator filed under the session's name needs a current approval bound to that directory's code
+(as kb approval checks).
 
 Setup: `kb setup --host` or `kb setup --guest <ssh-dest>` (install.sh runs it; on Windows
 `py -3 <repo>\\kb setup ...`) writes the config, links kb onto PATH and the using-kb skill,

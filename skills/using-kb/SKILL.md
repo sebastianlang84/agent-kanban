@@ -219,6 +219,10 @@ note and session token. Check `kb show`, then claim and verify what remains befo
 These reminders never run on guests or linked worktrees, including symlinks into a worktree.
 The guard hook (`kb hook guard`) warns when you commit, merge, push or run `docker compose up`
 without holding a `doing` or `blocked` ticket: run `kb add "<goal>"` or `kb claim <id>` first.
-Hooks never block and always exit 0; errors go to `hook-errors.log` next to the database. They do
+In a repository the host config lists in `KB_GUARD_BLOCK`, the guard denies `git push` on the
+host unless an open approval request to `curator` filed under your session name is approved and
+bound to the worktree's current code: file it there when the code is final, then push from that
+worktree with `git push <remote> HEAD:<branch>`. Otherwise hooks
+never block. Hooks always exit 0; errors go to `hook-errors.log` next to the database. They do
 not replace any step above. On a guest, hook events the host did not receive wait in a local spool;
 after an outage, run `kb spool --drain`.

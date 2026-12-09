@@ -3114,7 +3114,10 @@ def start_context(conn, token, name, base=None):
     The prompt hints follow at the first prompt.
     """
     lines = ['kb: this session is `%s` on the shared board (`kb board`); requests and'
-             ' replies for it follow at its prompts.' % name]
+             ' replies for it follow at its prompts.' % name,
+             # Agents guessed kb forms (--title, a "request" command; kb 1125): the two common ones.
+             'kb: add work: kb add [--type request --to <name>] [--repo <repo>] --note "<text>"'
+             ' "<title>"; note on a ticket: kb note <id> "<text>"']
     if base and name != base:
         lines.append('kb: a live session already holds `%s`, so this one is a sub-session;'
                      ' requests to `%s` belong to that main session, not to you.' % (base, base))

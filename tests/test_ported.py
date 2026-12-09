@@ -71,6 +71,9 @@ class PortedTest(KbCase):
     def test_start_hook_names_the_session_and_takeover_candidates(self):
         out = context(self.hook('start', 'cc-1'))
         self.assertIn('this session is `%s`' % os.path.basename(self.tmp), out)
+        self.assertIn('kb add [--type request --to <name>] [--repo <repo>] --note "<text>"'
+                      ' "<title>"', out)
+        self.assertIn('kb note <id> "<text>"', out)
         self.assertEqual(self.code('hook', 'start', '--harness', 'claude'), 0)
 
     # --- identity ---------------------------------------------------------------------

@@ -220,7 +220,7 @@ plain terminals pass unchecked. Tag pushes and branch deletes in a listed reposi
 denied in a harness; the curator runs them in a plain terminal.
 
 Hooks always exit 0; only the start, prompt and guard hooks print. The start hook names the
-session (`kb: this session is <name> ...`), lists open unclaimed requests to that name that an
+session (`kb: this session is <name> ...`), shows the common forms of `kb add` and `kb note`, lists open unclaimed requests to that name that an
 earlier session of the name was already hinted but left without a reply (`open request #N ...
 waiting <age>`, at most five; prompt hints go out once per name, so these would otherwise reach no
 later session; each once per session, so a resume does not repeat it),

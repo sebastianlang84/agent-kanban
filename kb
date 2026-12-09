@@ -1569,10 +1569,15 @@ def holder_gone(conn, ticket_id):
 # A task should carry its goal and how to tell it is done (kb 1095). Advisory only: kb claim
 # warns, never blocks. Markers, not bare words: prose like "is it done?" names no criterion.
 # Fault tickets filed by jobs carry no goal by design.
-GOAL_MARK = re.compile(r'\b(?:(?:teil)?ziele?|goals?)\s*:', re.I)
-DONE_MARK = re.compile(r'\b(?:(?:fertig|erledigt|done|finished)(?:\s*,?\s*(?:wenn|when|if))?\s*:'
-                       r'|(?:fertig|erledigt),?\s+wenn\b|(?:done|finished)\s+when\b'
-                       r'|abnahme\s*:|acceptance criteria\s*:)', re.I)
+# A marker word may carry markdown emphasis before its colon (**Ziel**:). Bare "Done:" and
+# "Erledigt:" are left out: progress notes use them for steps already finished.
+COLON = r'[*_]{0,2}\s*:'
+GOAL_MARK = re.compile(r'(?:\w*ziele?|\bgoals?)' + COLON, re.I)
+DONE_MARK = re.compile(r'\bfertig' + COLON
+                       + r'|\b(?:fertig|erledigt|done|finished)' + r'[*_]{0,2},?\s*(?:wenn|when|if)\b'
+                       + r'|\b(?:fertig|done|abnahme|akzeptanz|acceptance)[- ]?'
+                       r'(?:kriteri(?:um|en)|criteri(?:on|a))' + COLON
+                       + r'|\babnahme' + COLON, re.I)
 GOAL_EXEMPT = ('job-fehler', 'sudo')
 
 

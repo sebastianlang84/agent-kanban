@@ -232,13 +232,21 @@ class TransitionTest(KbCase):
                                              ' fertig?', 'prose'))
         for note in ('Ziel: parser stays fast. Fertig, wenn tests pass.',
                      'Ziele: a, b.\nFertig: c.', 'Teilziel: a. Erledigt, wenn b.',
-                     'Goal: a. Done when b.', 'Goals: a.\nAcceptance criteria: b.'):
+                     'Goal: a. Done when b.', 'Goals: a.\nAcceptance criteria: b.',
+                     '**Ziel**: a. **Fertig**: b.', 'Hauptziel: a. Fertig-Kriterium: b.',
+                     'Projektziel: a. Abnahmekriterien: b.', 'Goal: a. Done if b.'):
             self.assertEqual(claim('--note', note, 'goal'), '', note)
         for labels in (['job-fehler'], ['sudo'], ['ressourcen-disk'], ['infra', 'job-fehler']):
             args = [x for label in labels for x in ('--label', label)]
             self.assertEqual(claim(*(args + ['fault %s' % labels[-1]])), '')
+        # a finished step is no done criterion
+        self.assertIn('no done criterion', claim('--note', 'Ziel: a.\nDone: step 1.', 'step'))
         r = self.kb('claim', self.request('bob'), '--session', self.bob)
         self.assertEqual(r.stderr, '')
+        released = self.ok('add', '--new', '--claim', 'handed on', '--session', self.alice)
+        self.ok('release', released, '--to', 'bob', '--why', 'Ziel: a. Fertig, wenn b.',
+                '--session', self.alice)
+        self.assertEqual(self.kb('claim', released, '--session', self.bob).stderr, '')
         t = self.ok('add', '--todo', 'later', '--session', self.alice)
         self.ok('note', t, 'Ziel: x. Fertig, wenn y.', '--session', self.alice)
         self.assertEqual(self.kb('claim', t, '--session', self.bob).stderr, '')

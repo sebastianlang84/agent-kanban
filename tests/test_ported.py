@@ -71,9 +71,19 @@ class PortedTest(KbCase):
     def test_start_hook_names_the_session_and_takeover_candidates(self):
         out = context(self.hook('start', 'cc-1'))
         self.assertIn('this session is `%s`' % os.path.basename(self.tmp), out)
-        self.assertIn('kb add [--type request --to <name>] [--repo <repo>] --note "<text>"'
-                      ' "<title>"', out)
-        self.assertIn('kb note <id> "<text>"', out)
+        self.assertIn('kb add [--todo] [--type request --to <name>] [--repo <repo>] --note'
+                      ' "<text>" "<title>"', out)
+        self.assertIn('kb note <id> "<text>" (--reply answers a request)', out)
+        # the shown forms are accepted as shown
+        task = self.ok('add', '--todo', '--note', 'n', 'shown task form', '--session', self.alice)
+        self.assertEqual(self.ticket(task)[0], 'todo')
+        self.ok('add', '--note', 'n', 'default task form', '--session', self.alice)
+        req = self.ok('add', '--type', 'request', '--to', 'bob', '--repo', 'r', '--note', 'n',
+                      'shown request form', '--session', self.alice)
+        self.ok('note', task, 'text', '--session', self.alice)
+        self.ok('claim', req, '--session', self.bob)
+        self.ok('note', req, '--reply', 'answer', '--session', self.bob)
+        self.assertEqual(self.notes(req)[-1], ('reply', 'answer'))
         self.assertEqual(self.code('hook', 'start', '--harness', 'claude'), 0)
 
     # --- identity ---------------------------------------------------------------------

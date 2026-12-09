@@ -3108,7 +3108,7 @@ def emit(args, event, text):
 def start_context(conn, token, name, base=None):
     """Inside a write transaction: what a new session should know about the board.
 
-    Its name (and, for a sub-session, the main session's name base), open requests to its
+    Its name, the common kb add and kb note forms (and, for a sub-session, the main session's name base), open requests to its
     name that an earlier session of the name passed over, and tickets of its repository whose holder ended or went idle, which it may
     take over with kb claim --take.
     The prompt hints follow at the first prompt.
@@ -3116,8 +3116,9 @@ def start_context(conn, token, name, base=None):
     lines = ['kb: this session is `%s` on the shared board (`kb board`); requests and'
              ' replies for it follow at its prompts.' % name,
              # Agents guessed kb forms (--title, a "request" command; kb 1125): the two common ones.
-             'kb: add work: kb add [--type request --to <name>] [--repo <repo>] --note "<text>"'
-             ' "<title>"; note on a ticket: kb note <id> "<text>"']
+             'kb: file work: kb add [--todo] [--type request --to <name>] [--repo <repo>] --note'
+             ' "<text>" "<title>" (a task is claimed by you unless --todo); note on a ticket:'
+             ' kb note <id> "<text>" (--reply answers a request)']
     if base and name != base:
         lines.append('kb: a live session already holds `%s`, so this one is a sub-session;'
                      ' requests to `%s` belong to that main session, not to you.' % (base, base))

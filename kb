@@ -1566,6 +1566,34 @@ def holder_gone(conn, ticket_id):
     return ','.join(why)
 
 
+# A task should carry its goal and how to tell it is done (kb 1095). Advisory only: kb claim
+# warns, never blocks. Fault tickets filed by jobs carry no goal by design.
+GOAL_MARK = re.compile(r'\b(ziel|goal)\b', re.I)
+DONE_MARK = re.compile(r'\b(fertig|done)\b', re.I)
+GOAL_EXEMPT = ('job-fehler', 'sudo')
+
+
+def goal_warning(conn, ticket_id):
+    row = conn.execute('SELECT type, title, labels FROM ticket WHERE id=?',
+                       (ticket_id,)).fetchone()
+    if not row or row[0] != 'task':
+        return None
+    labels = [label for label in (row[2] or '').split(',') if label]
+    if any(label in GOAL_EXEMPT or label.startswith('ressourcen-') for label in labels):
+        return None
+    texts = [row[1] or ''] + [n[0] for n in conn.execute(
+        "SELECT text FROM note WHERE ticket_id=? AND kind IN ('comment', 'request', 'reply')"
+        " AND text != 'claimed'", (ticket_id,))]
+    text = '\n'.join(texts)
+    missing = [what for what, mark in (('goal (Ziel:)', GOAL_MARK), ('done criterion (Fertig:)',
+                                                                     DONE_MARK))
+               if not mark.search(text)]
+    if not missing:
+        return None
+    return ('kb: warning: task %d names no %s; add it with kb note %d "Ziel: ... Fertig, wenn:'
+            ' ..."' % (ticket_id, ' and no '.join(missing), ticket_id))
+
+
 def cmd_claim(args):
     host, worktree, branch = exec_meta(args)
     conn = connect()
@@ -1590,6 +1618,13 @@ def cmd_claim(args):
     if previous:
         context = previous[0].partition('(holder ')[2].rsplit('); kb claim ', 1)[0]
         print('previous holder %s' % context)
+    warn_goal(conn, args.id)
+
+
+def warn_goal(conn, ticket_id):
+    warning = goal_warning(conn, ticket_id)
+    if warning:
+        sys.stderr.write(warning + '\n')
 
 
 def take_over(conn, args, me, name, host, worktree, branch):
@@ -1627,6 +1662,7 @@ def take_over(conn, args, me, name, host, worktree, branch):
         add_note(conn, args.id, me, 'event', 'taken over (%s; %s)' % (why, holder))
         add_note(conn, args.id, me, 'comment', 'claimed')
     print('ticket %d: taken over (%s)' % (args.id, why))
+    warn_goal(conn, args.id)
 
 
 def cmd_block(args):

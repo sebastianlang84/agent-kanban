@@ -40,6 +40,8 @@ command unchanged.
    `todo`; a note or `kb touch <id>` keeps them. Curator claims and recovery are exempt.
    Claim an `auto-released` ticket with plain `kb claim <id>` and check the printed previous
    holder and branch/worktree for ongoing work.
+   If `kb claim` warns that a task names no goal, add one before working:
+   `kb note <id> "Ziel: <result>. Fertig, wenn: <check>."`
    - `kb add` exits 2 when an open ticket in the repo has a similar title. Use that ticket
      instead; repeat with `--new` only when the task is really different.
    - If the project tracks work in `TODO.md`, follow its contributor rules when moving an item

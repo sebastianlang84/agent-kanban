@@ -218,6 +218,26 @@ class TransitionTest(KbCase):
         self.assertEqual(self.ok('claim', c, '--session', self.bob), 'ticket %s: already yours' % c)
         self.assertEqual(self.code('claim', c, '--session', self.carol), 1)
 
+    def test_claim_warns_about_a_task_without_goal(self):
+        def claim(*add_args):
+            t = self.ok('add', '--todo', '--new', *add_args, '--session', self.alice)
+            r = self.kb('claim', t, '--session', self.bob)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, 'ticket %s: claimed' % t))
+            return r.stderr
+        bare = claim('fix the parser')
+        self.assertIn('names no goal (Ziel:) and no done criterion (Fertig:)', bare)
+        self.assertIn('Fertig:', claim('--note', 'Ziel: parser stays fast.', 'speed'))
+        self.assertEqual(claim('--note', 'Ziel: parser stays fast. Fertig, wenn tests pass.',
+                               'speed'), '')
+        self.assertEqual(claim('--note', 'Goal: a. Done when b.', 'english'), '')
+        for label in ('job-fehler', 'sudo', 'ressourcen-disk'):
+            self.assertEqual(claim('--label', label, 'fault %s' % label), '')
+        r = self.kb('claim', self.request('bob'), '--session', self.bob)
+        self.assertEqual(r.stderr, '')
+        t = self.ok('add', '--todo', 'later', '--session', self.alice)
+        self.ok('note', t, 'Ziel: x. Fertig, wenn y.', '--session', self.alice)
+        self.assertEqual(self.kb('claim', t, '--session', self.bob).stderr, '')
+
     def test_claim_any_by_any_session(self):
         c = self.request('any')
         self.assertEqual(self.code('claim', c, '--session', self.carol), 0)

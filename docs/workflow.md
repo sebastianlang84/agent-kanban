@@ -29,6 +29,10 @@ session is alive. A session that keeps working on a ticket without notes runs `k
 another session may take it over: `kb claim --take <id>` (an `event` note records it). Without a
 flag, ask the holder with a request, or the curator to release it.
 
+`kb claim` and `kb claim --take` warn on stderr, without blocking, when a `task` names no goal or
+no done criterion: neither its title nor a comment, request or reply note contains the word
+`Ziel`/`Goal` and `Fertig`/`Done`. Tasks labeled `job-fehler`, `sudo` or `ressourcen-*` are exempt.
+
 ### Answering requests
 
 `kb answer <id>` reads a nonempty answer from stdin, claims an unclaimed todo request

@@ -1567,31 +1567,36 @@ def holder_gone(conn, ticket_id):
 
 
 # A task should carry its goal and how to tell it is done (kb 1095). Advisory only: kb claim
-# warns, never blocks. Fault tickets filed by jobs carry no goal by design.
-GOAL_MARK = re.compile(r'\b(ziel|goal)\b', re.I)
-DONE_MARK = re.compile(r'\b(fertig|done)\b', re.I)
+# warns, never blocks. Markers, not bare words: prose like "is it done?" names no criterion.
+# Fault tickets filed by jobs carry no goal by design.
+GOAL_MARK = re.compile(r'\b(?:(?:teil)?ziele?|goals?)\s*:', re.I)
+DONE_MARK = re.compile(r'\b(?:(?:fertig|erledigt|done|finished)(?:\s*,?\s*(?:wenn|when|if))?\s*:'
+                       r'|(?:fertig|erledigt),?\s+wenn\b|(?:done|finished)\s+when\b'
+                       r'|abnahme\s*:|acceptance criteria\s*:)', re.I)
 GOAL_EXEMPT = ('job-fehler', 'sudo')
 
 
 def goal_warning(conn, ticket_id):
+    """The warning for a task without goal or done criterion, or None; read in the claim's
+    transaction so the advisory cannot fail a committed claim."""
     row = conn.execute('SELECT type, title, labels FROM ticket WHERE id=?',
                        (ticket_id,)).fetchone()
     if not row or row[0] != 'task':
         return None
-    labels = [label for label in (row[2] or '').split(',') if label]
+    labels = [label.strip() for label in (row[2] or '').split(',')]
     if any(label in GOAL_EXEMPT or label.startswith('ressourcen-') for label in labels):
         return None
     texts = [row[1] or ''] + [n[0] for n in conn.execute(
-        "SELECT text FROM note WHERE ticket_id=? AND kind IN ('comment', 'request', 'reply')"
-        " AND text != 'claimed'", (ticket_id,))]
+        "SELECT text FROM note WHERE ticket_id=? AND kind IN ('comment', 'request', 'reply',"
+        " 'release') AND text != 'claimed'", (ticket_id,))]
     text = '\n'.join(texts)
-    missing = [what for what, mark in (('goal (Ziel:)', GOAL_MARK), ('done criterion (Fertig:)',
-                                                                     DONE_MARK))
+    missing = [what for what, mark in (('goal (Ziel:)', GOAL_MARK),
+                                       ('done criterion (Fertig, wenn:)', DONE_MARK))
                if not mark.search(text)]
     if not missing:
         return None
-    return ('kb: warning: task %d names no %s; add it with kb note %d "Ziel: ... Fertig, wenn:'
-            ' ..."' % (ticket_id, ' and no '.join(missing), ticket_id))
+    return ('kb: warning: task %d names no %s; add it with kb note %d "Ziel: <result>. Fertig,'
+            ' wenn: <check>."' % (ticket_id, ' and no '.join(missing), ticket_id))
 
 
 def cmd_claim(args):
@@ -1614,15 +1619,15 @@ def cmd_claim(args):
         previous = conn.execute('SELECT text FROM note WHERE id=' + AUTO_RELEASED % '?',
                                 (args.id,)).fetchone()
         add_note(conn, args.id, me, 'comment', 'claimed')
+        warning = goal_warning(conn, args.id)
     print('ticket %d: claimed' % args.id)
     if previous:
         context = previous[0].partition('(holder ')[2].rsplit('); kb claim ', 1)[0]
         print('previous holder %s' % context)
-    warn_goal(conn, args.id)
+    warn(warning)
 
 
-def warn_goal(conn, ticket_id):
-    warning = goal_warning(conn, ticket_id)
+def warn(warning):
     if warning:
         sys.stderr.write(warning + '\n')
 
@@ -1661,8 +1666,9 @@ def take_over(conn, args, me, name, host, worktree, branch):
         require(conn, cur.rowcount == 1, args.id, 'claim', me, name)
         add_note(conn, args.id, me, 'event', 'taken over (%s; %s)' % (why, holder))
         add_note(conn, args.id, me, 'comment', 'claimed')
+        warning = goal_warning(conn, args.id)
     print('ticket %d: taken over (%s)' % (args.id, why))
-    warn_goal(conn, args.id)
+    warn(warning)
 
 
 def cmd_block(args):

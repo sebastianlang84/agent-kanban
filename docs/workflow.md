@@ -30,8 +30,10 @@ another session may take it over: `kb claim --take <id>` (an `event` note record
 flag, ask the holder with a request, or the curator to release it.
 
 `kb claim` and `kb claim --take` warn on stderr, without blocking, when a `task` names no goal or
-no done criterion: neither its title nor a comment, request or reply note contains the word
-`Ziel`/`Goal` and `Fertig`/`Done`. Tasks labeled `job-fehler`, `sudo` or `ressourcen-*` are exempt.
+no done criterion: its title and its comment, request, reply and release notes lack a goal marker
+(`Ziel:`, `Ziele:`, `Teilziel:`, `Goal:`) or a done marker (`Fertig:`, `Fertig, wenn`,
+`Erledigt, wenn`, `Done:`, `Done when`, `Abnahme:`, `Acceptance criteria:`). Tasks labeled
+`job-fehler`, `sudo` or `ressourcen-*` are exempt.
 
 ### Answering requests
 

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 import unittest
 
-from tests.test_kb import KB, KbCase
+from tests.test_kb import KB, KB_MAIN, KbCase
 
 LEGACY = Path(__file__).resolve().parents[1] / 'legacy' / 'kb_a.py'
 
@@ -237,7 +237,7 @@ sqlite3.connect = connect
 sys.exit(kb.main(sys.argv[3:]))
 """
         def frozen_cli(*args, stdin=''):
-            result = subprocess.run([sys.executable, '-c', code, KB, iso(created), *args],
+            result = subprocess.run([sys.executable, '-c', code, KB_MAIN, iso(created), *args],
                                     input=stdin, env=self.env, cwd=self.tmp,
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)

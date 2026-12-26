@@ -176,7 +176,9 @@ request to `curator`, it adds one line to the model's context
 with a close note after the last reopen and within the past hour (including the boundary).
 Abandoned requests and later comments do not extend this window. Command approval still
 uses the validity rules under [Approvals](#approvals). It never asks and blocks only as below. It reads the command in-process first and opens the
-board only for a match; a session unknown to the board, a held ticket (outside a
+board only for a match. The starter `kb` lets a command pass without loading the program when it
+holds neither `git`, `docker` nor `push` anywhere, also with quotes and backslashes removed, and
+no `$` or backtick; every other command gets the check described here. A session unknown to the board, a held ticket (outside a
 blocked push) or any error gives no output. The first 64 KiB of the command are read as shell words and split into simple commands
 at unquoted `;`, `&`, `|`, `(` and `)`; `$( )` and backtick bodies are read too, also inside a
 heredoc that expands them, other heredoc bodies are skipped. So `cd x && git commit`,

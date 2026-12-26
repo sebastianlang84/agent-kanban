@@ -108,7 +108,7 @@ def main() -> int:
     p.add_argument("--ignore-author", default="", help="comma-separated authors whose notes are skipped")
     a = p.parse_args()
 
-    kb = runpy.run_path(str(Path(__file__).resolve().parents[1] / "kb"))
+    kb = runpy.run_path(str(Path(__file__).resolve().parents[1] / "kb_main.py"))
     db = Path(kb["board_file"]())
     uri = db.as_uri() + "?mode=ro"
     state = db.parent / f"watch-{a.name}.last"

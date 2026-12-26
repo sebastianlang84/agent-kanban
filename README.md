@@ -13,7 +13,9 @@ starts. agent-kanban records claims, progress, handoffs, requests, and decisions
 
 ## How it works
 
-`kb` is a Python standard-library program; `kb.py` is a compatibility symlink to it. The board
+`kb` is a Python standard-library program: a small starter that loads `kb_main.py` beside it from
+Python's bytecode cache, so hooks do not compile the program on every call. Both files belong
+together; `kb.py` is a compatibility symlink to `kb`. The board
 lives in a local SQLite database on one host. Transactions and guarded updates enforce ticket
 ownership. Guest machines use the same commands over SSH, without an application server.
 

@@ -79,7 +79,7 @@ def main():
               % (args.source, closed))
         return 0
     sys.path.insert(0, REPO)
-    import kb as kbmod  # kb.py, the compatibility link: the host's board path as kb finds it
+    import kb_main as kbmod  # the host's board path as kb finds it
     known = imported(kbmod.board_file())
     r = kb(['start', '--as', 'board-import', '--harness', 'cli'])
     if r.returncode != 0:

@@ -14,7 +14,7 @@ import types
 import unittest
 import unittest.mock
 
-from test_kb import KB, REPO, KbCase
+from test_kb import KB, KB_MAIN, REPO, KbCase
 
 BOARD_LINE = ('- Run `kb board --repo <repo>` before starting a task and load the `using-kb`'
               ' skill.')
@@ -630,7 +630,7 @@ class SetupTest(KbCase):
         write(victim, 'victim\n')
         for pid in range(os.getpid() - 2, os.getpid() + 3):  # the old predictable names
             os.symlink(victim, '%s.kb-tmp.%d' % (path, pid))
-        with unittest.mock.patch.object(kb.tempfile, 'mkstemp', wraps=kb.tempfile.mkstemp) as m:
+        with unittest.mock.patch.object(tempfile, 'mkstemp', wraps=tempfile.mkstemp) as m:
             kb.replace_file(path, 'new', 'old')
         self.assertEqual(m.call_args[1]['dir'], os.path.dirname(path))
         self.assertEqual(read(path), 'new')
@@ -673,7 +673,7 @@ class SetupTest(KbCase):
 
 def load_kb():
     """kb as a module, to run Setup's Windows branches on this machine."""
-    loader = importlib.machinery.SourceFileLoader('kb_setup_under_test', KB)
+    loader = importlib.machinery.SourceFileLoader('kb_setup_under_test', KB_MAIN)
     mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     loader.exec_module(mod)
     return mod

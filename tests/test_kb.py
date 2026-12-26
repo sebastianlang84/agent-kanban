@@ -7,7 +7,6 @@ import re
 import shutil
 import sqlite3
 import socket
-import stat
 import subprocess
 import sys
 import tempfile
@@ -16,6 +15,19 @@ import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KB = os.path.join(REPO, 'kb')
+KB_MAIN = os.path.join(REPO, 'kb_main.py')  # the program kb starts
+
+
+def write_kb(directory, source=None):
+    """A kb in directory, its program replaced by source; returns the starter's path."""
+    os.makedirs(directory, exist_ok=True)
+    shutil.copy2(KB, directory)
+    shutil.copy2(KB_MAIN, directory)
+    if source is not None:
+        with open(os.path.join(directory, 'kb_main.py'), 'w') as f:
+            f.write(source)
+    return os.path.join(directory, 'kb')
+
 
 # The atomic claim in kb, and a read-then-write replacement used for the mutation check.
 def context(out):
@@ -155,13 +167,11 @@ class RaceTest(KbCase):
         self.assert_single_winner(*self.run_race(KB))
 
     def test_claim_race_detects_read_then_write_claim(self):
-        with open(KB) as f:
+        with open(KB_MAIN) as f:
             src = f.read()
         self.assertEqual(src.count(CLAIM_ORIGINAL), 1, 'claim block in kb changed; update test')
-        broken = os.path.join(self.tmp, 'kb-broken')
-        with open(broken, 'w') as f:
-            f.write(src.replace(CLAIM_ORIGINAL, CLAIM_BROKEN))
-        os.chmod(broken, os.stat(broken).st_mode | stat.S_IXUSR)
+        broken = write_kb(os.path.join(self.tmp, 'kb-broken'),
+                          src.replace(CLAIM_ORIGINAL, CLAIM_BROKEN))
         codes, tokens, stored = self.run_race(broken)
         self.assertGreater(codes.count(0), 1, 'broken claim should yield several winners')
         with self.assertRaises(AssertionError):
@@ -1035,7 +1045,7 @@ class MigrationTest(KbCase):
         import importlib.machinery
         import importlib.util
         from unittest import mock
-        loader = importlib.machinery.SourceFileLoader('kb_target_migration', KB)
+        loader = importlib.machinery.SourceFileLoader('kb_target_migration', KB_MAIN)
         spec = importlib.util.spec_from_loader(loader.name, loader)
         mod = importlib.util.module_from_spec(spec)
         loader.exec_module(mod)
@@ -2401,10 +2411,7 @@ class VersionTest(KbCase):
         return r.stdout
 
     def copy_kb(self, d):
-        os.makedirs(d, exist_ok=True)
-        path = os.path.join(d, 'kb')
-        shutil.copy2(KB, path)
-        return path
+        return write_kb(d)
 
     def git(self, repo, *args):
         return subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t']
@@ -2416,7 +2423,7 @@ class VersionTest(KbCase):
         repo = os.path.join(self.tmp, 'repo')
         self.git(self.tmp, 'init', '-q', repo)
         kb = self.copy_kb(repo)
-        self.git(repo, 'add', 'kb')
+        self.git(repo, 'add', 'kb', 'kb_main.py')
         self.git(repo, 'commit', '-q', '-m', 'kb')
         head = self.git(repo, 'rev-parse', '--short', 'HEAD')
         version = re.match(r'kb (\S+)', self.version()).group(1)
@@ -2424,15 +2431,19 @@ class VersionTest(KbCase):
         with open(os.path.join(repo, 'other'), 'w') as f:
             f.write('x')  # another file's change does not make kb dirty
         self.assertEqual(self.version(kb=kb), 'kb %s (%s)\n' % (version, head))
-        with open(kb, 'a') as f:
+        main = os.path.join(repo, 'kb_main.py')
+        with open(main, 'a') as f:
             f.write('\n')
         self.assertEqual(self.version(kb=kb), 'kb %s (%s-dirty)\n' % (version, head))
-        self.git(repo, 'update-index', '--assume-unchanged', 'kb')  # hides it from git status
+        self.git(repo, 'update-index', '--assume-unchanged', 'kb_main.py')  # hides it from git status
         self.assertEqual(self.version(kb=kb), 'kb %s (%s-dirty)\n' % (version, head))
-        self.git(repo, 'update-index', '--no-assume-unchanged', 'kb')
-        self.git(repo, 'add', 'kb')
-        shutil.copy2(KB, kb)  # the staged change undone in the file alone
+        self.git(repo, 'update-index', '--no-assume-unchanged', 'kb_main.py')
+        self.git(repo, 'add', 'kb', 'kb_main.py')
+        shutil.copy2(KB_MAIN, main)  # the staged change undone in the file alone
         self.assertEqual(self.version(kb=kb), 'kb %s (%s)\n' % (version, head))
+        with open(kb, 'a') as f:  # the starter counts too
+            f.write('\n')
+        self.assertEqual(self.version(kb=kb), 'kb %s (%s-dirty)\n' % (version, head))
 
     def test_copy_outside_a_checkout_prints_the_bare_version(self):
         self.assertRegex(self.version(kb=self.copy_kb(os.path.join(self.tmp, 'plain'))),

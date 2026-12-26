@@ -131,6 +131,18 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(release.InvalidRelease, 'additional binding'):
             self.check('v0.2.1')
 
+    def test_constants_moved_to_kb_main_still_compare_with_the_older_kb(self):
+        self.commit('0.2.0')
+        self.tag('v0.2.0')
+        self.git('mv', 'kb', 'kb_main.py')
+        (self.repo / 'kb').write_text('# starter\n')
+        with (self.repo / 'kb_main.py').open('w') as stream:
+            stream.write("VERSION = '0.2.1'\nSCHEMA_VERSION = 1\nREQUEST_VERSION = 1\n")
+        self.git('add', 'kb', 'kb_main.py')
+        self.git('commit', '-qm', 'release 0.2.1')
+        self.tag('v0.2.1')
+        self.assertEqual(self.check('v0.2.1')['VERSION'], '0.2.1')
+
     def test_invalid_and_lightweight_tags_are_not_baselines(self):
         self.commit('0.2.0')
         self.tag('v0.2.0')

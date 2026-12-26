@@ -74,7 +74,7 @@ class ApprovalTest(KbCase):
         self.assertEqual(self.decide(env=dict(self.env, KB_HOST='nowhere')).returncode, 1)
         # The forced-command endpoint has its own allowlist, independent of guest_main.
         import runpy
-        kb = runpy.run_path(os.path.join(os.path.dirname(__file__), '..', 'kb'))
+        kb = runpy.run_path(os.path.join(os.path.dirname(__file__), '..', 'kb_main.py'))
         self.assertNotIn('approve', kb['GUEST_COMMANDS'])
         self.assertNotIn('deny', kb['GUEST_COMMANDS'])
         self.assertIn('approval', kb['GUEST_COMMANDS'])

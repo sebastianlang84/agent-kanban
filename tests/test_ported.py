@@ -556,7 +556,7 @@ class IdleReleaseTest(KbCase):
         self.assertNotIn('previous holder', self.ok('claim', tid, '--session', self.alice))
 
     def test_race_changed_activity_or_holder_prevents_release(self):
-        kb = runpy.run_path(os.path.join(os.path.dirname(__file__), '..', 'kb'))
+        kb = runpy.run_path(os.path.join(os.path.dirname(__file__), '..', 'kb_main.py'))
         for column, value in (('last_activity', self.stamp(0)), ('assignee', self.bob)):
             with self.subTest(column=column):
                 tid = self.held(8)

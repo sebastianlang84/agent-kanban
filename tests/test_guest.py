@@ -14,7 +14,7 @@ import time
 import unittest
 import unittest.mock
 
-from test_kb import KB, REPO, KbCase, context, schema_objects
+from test_kb import KB, KB_MAIN, REPO, KbCase, context, schema_objects, write_kb
 
 # Frozen CLI fixture from the last board schema before guest mode (version 4).
 
@@ -85,7 +85,7 @@ def read(path):
 class DeadlineScaleTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        loader = importlib.machinery.SourceFileLoader('kb_deadlines_under_test', KB)
+        loader = importlib.machinery.SourceFileLoader('kb_deadlines_under_test', KB_MAIN)
         cls.kb_module = importlib.util.module_from_spec(
             importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(cls.kb_module)
@@ -1260,7 +1260,7 @@ class AuthorizeTest(GuestCase):
 
     def patched_kb(self, locked):
         """kb with a pause between reading and replacing authorized_keys, lock kept or not."""
-        with open(KB) as f:
+        with open(KB_MAIN) as f:
             src = f.read()
         read_end = "    except FileNotFoundError:\n        text = None\n    for line in (text or '')"
         self.assertEqual(src.count(read_end), 1)
@@ -1268,11 +1268,7 @@ class AuthorizeTest(GuestCase):
                                                      '    for line'))
         if not locked:
             src = src.replace('fcntl.flock(lock, fcntl.LOCK_EX)', 'pass')
-        path = os.path.join(self.tmp, 'kb_%s' % ('locked' if locked else 'unlocked'))
-        with open(path, 'w') as f:
-            f.write(src)
-        os.chmod(path, 0o755)
-        return path
+        return write_kb(os.path.join(self.tmp, 'locked' if locked else 'unlocked'), src)
 
     def run_concurrent(self, kb, n=6):
         """n concurrent authorize calls; the kb-guest labels found afterwards."""

@@ -7,7 +7,7 @@ set -e
 repo=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd -P)  # also via ~/.local/bin/kb-windows-guest
 kb=$HOME/.local/bin/kb
 [ -x "$kb" ] || kb=$repo/kb
-db=$(cd "$repo" && python3 -I -c 'import sys; sys.path.insert(0, "."); import kb; print(kb.board_file())')
+db=$(cd "$repo" && python3 -I -c 'import sys; sys.path.insert(0, "."); import kb_main; print(kb_main.board_file())')
 dest=${1:-$(id -un)@$(hostname -s)}
 for v in "$repo" "$kb" "$db" "$dest"; do
   case $v in *"'"*|*'"'*|*' '*) echo "windows-guest: path $v holds a quote or space" >&2; exit 1;; esac

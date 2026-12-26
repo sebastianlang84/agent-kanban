@@ -36,7 +36,7 @@ class WindowsWithoutHostTest(KbCase):
         # The agent sets the PC up itself: the exact command, with this kb, and no user step.
         self.assertIn('without asking the user', err)
         self.assertIn('"%s" "%s" setup --guest <user>@<host>'
-                      % (sys.executable, os.path.realpath(self.mod.__file__)), err)
+                      % (sys.executable, os.path.realpath(os.path.join(REPO, 'kb'))), err)
         self.assertIn('ssh <user>@<host> .local/bin/kb-windows-guest | Out-String | iex', err)
         self.assertFalse(os.path.exists(self.db))
 

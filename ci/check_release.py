@@ -76,7 +76,10 @@ class Checker:
         return result.stdout.strip()
 
     def read(self, commit):
-        return constants(self.git('show', commit + ':kb'))
+        # The constants moved from kb to kb_main.py; older releases have only kb.
+        names = self.git('ls-tree', '--name-only', commit, '--', 'kb', 'kb_main.py').split()
+        return constants(self.git('show', '%s:%s' % (
+            commit, 'kb_main.py' if 'kb_main.py' in names else 'kb')))
 
     def check(self, tag, expected=None):
         if not tag.startswith('v'):

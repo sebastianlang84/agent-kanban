@@ -155,8 +155,10 @@ class CacheTest(KbCase):
                 f.write(bad)
             self.assertEqual(self.run_copy(), '1')
         os.chmod(self.pycache, 0o500)
-        self.addCleanup(os.chmod, self.pycache, 0o700)
-        for n in (2, 3):
-            self.edit(n)
-            self.assertEqual(self.run_copy(), str(n))
+        try:
+            for n in (2, 3):
+                self.edit(n)
+                self.assertEqual(self.run_copy(), str(n))
+        finally:  # tearDown removes the directory before any cleanup runs
+            os.chmod(self.pycache, 0o700)
         self.assertEqual(len(os.listdir(self.pycache)), 1)  # no temporary file left

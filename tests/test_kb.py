@@ -1643,6 +1643,12 @@ class PromptHintTest(KbCase):
         self.assertRegex(sub, r'^alpha-sub-[0-9a-f]{4}$')
         self.assertIn('this session is `%s`' % sub, context(r.stdout))
         self.assertIn('requests to `alpha` belong to that main session', context(r.stdout))
+        # A session with a name of its own is no sub-session: its next start does not say so.
+        self.ok('name', 'alpha-main', env=dict(self.env, CLAUDE_CODE_SESSION_ID='cc-sub'))
+        r = self.kb('hook', 'start', '--harness', 'claude', stdin=payload)
+        self.assertIn('this session is `alpha-main`', context(r.stdout))
+        self.assertNotIn('sub-session', context(r.stdout))
+        self.ok('name', sub, env=dict(self.env, CLAUDE_CODE_SESSION_ID='cc-sub'))
         tid = self.ok('add', '--type', 'request', '--to', 'alpha', 'board review', '--session',
                       self.other)
         self.assertEqual(self.prompt(hsid='cc-sub', start=False), '')

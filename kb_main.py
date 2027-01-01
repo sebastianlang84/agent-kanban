@@ -3134,7 +3134,7 @@ def start_context(conn, token, name, base=None):
              'kb: file work: kb add [--todo] [--type request --to <name>] [--repo <repo>] --note'
              ' "<text>" "<title>" (a task is claimed by you unless --todo); note on a ticket:'
              ' kb note <id> "<text>" (--reply answers a request)']
-    if base and name != base:
+    if base and name == sub_name(base, token):  # a name given with kb name is no sub-session
         lines.append('kb: a live session already holds `%s`, so this one is a sub-session;'
                      ' requests to `%s` belong to that main session, not to you.' % (base, base))
     # Open requests to this name that an earlier session of the name was already hinted: a

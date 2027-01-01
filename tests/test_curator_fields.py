@@ -25,6 +25,12 @@ class CuratorFieldsTest(GuestCase):
     def count(self):
         return self.query('SELECT count(*) FROM ticket')[0][0]
 
+    def assert_filed(self, result, text):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = self.query('SELECT t.type, t.addressee, n.text FROM ticket t JOIN note n'
+                          ' ON n.ticket_id = t.id ORDER BY t.id DESC, n.id DESC LIMIT 1')
+        self.assertEqual(tuple(rows[0]), ('request', 'curator', text))
+
     def test_without_the_host_setting_nothing_is_required(self):
         self.assertEqual(self.add().returncode, 0)
         self.configure(' , ')
@@ -45,8 +51,9 @@ class CuratorFieldsTest(GuestCase):
 
     def test_the_phrases_count_in_any_case_from_note_and_stdin(self):
         self.configure(FIELDS)
-        self.assertEqual(self.add('--note', GOOD).returncode, 0)
-        self.assertEqual(self.add('--stdin', stdin=GOOD).returncode, 0)
+        prose = 'Meine Empfehlung ist ja. Und für dich ändert sich nichts.'
+        self.assert_filed(self.add('--note', GOOD), GOOD)
+        self.assert_filed(self.add('--stdin', stdin=prose), prose)
 
     def test_other_tickets_are_not_checked(self):
         self.configure(FIELDS)
@@ -61,4 +68,4 @@ class CuratorFieldsTest(GuestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn('missing: Empfehlung, Für dich ändert sich', r.stderr)
         self.assertEqual(self.count(), 0)
-        self.assertEqual(self.add('--stdin', env=g, session=tok, stdin=GOOD).returncode, 0)
+        self.assert_filed(self.add('--stdin', env=g, session=tok, stdin=GOOD), GOOD)

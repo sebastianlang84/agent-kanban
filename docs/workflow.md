@@ -319,6 +319,12 @@ kb add --type request --to curator --label decision "<question>" --stdin <<'EOF'
 ---
 <context and options>
 EOF
+```
+
+When it was refused, complete the text and file it again. Only once it has printed the id of the
+request, mark the ticket that waits for it:
+
+```sh
 kb note <waiting-id> "Waiting for curator decision #<request-id>"
 kb block <waiting-id>
 kb board --label decision                     # or: kb board --to curator

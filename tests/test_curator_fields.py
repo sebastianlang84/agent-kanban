@@ -12,11 +12,11 @@ class CuratorFieldsTest(GuestCase):
         super().setUp()
         self.me = self.start('alice')
 
-    def configure(self, value):
+    def configure(self, value, name='KB_CURATOR_FIELDS'):
         path = os.path.join(self.home, '.config', 'agent-kanban', 'config')
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, 'a', encoding='utf-8') as f:
-            f.write('KB_CURATOR_FIELDS=%s\n' % value)
+            f.write('%s=%s\n' % (name, value))
 
     def add(self, *args, to='curator', env=None, session=None, stdin=''):
         return self.kb('add', 'Soll ich das tun?', '--new', '--type', 'request', '--to', to, *args,
@@ -46,7 +46,7 @@ class CuratorFieldsTest(GuestCase):
                 r = self.add(*args, env=dict(self.env, KB_CURATOR_FIELDS=''))
                 self.assertEqual((r.returncode, r.stdout), (1, ''))
                 self.assertIn('missing: %s. Nothing was filed.' % missing, r.stderr)
-                self.assertIn('\nEmpfehlung: ...\nFür dich ändert sich: ...\n---\n', r.stderr)
+                self.assertIn('\nEmpfehlung: ...\nFür dich ändert sich: ...\n', r.stderr)
         self.assertEqual(self.count(), 0)
 
     def test_the_phrases_count_in_any_case_from_note_and_stdin(self):
@@ -54,6 +54,17 @@ class CuratorFieldsTest(GuestCase):
         prose = 'Meine Empfehlung ist ja. Und für dich ändert sich nichts.'
         self.assert_filed(self.add('--note', GOOD), GOOD)
         self.assert_filed(self.add('--stdin', stdin=prose), prose)
+
+    def test_phrases_count_only_above_the_internal_line(self):
+        self.configure(FIELDS)
+        self.configure('Intern:', 'KB_CURATOR_INTERNAL')
+        r = self.add('--note', 'Empfehlung: ja\n intern: git push\nFür dich ändert sich: x')
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('missing: Für dich ändert sich.', r.stderr)
+        self.assertIn('\nFür dich ändert sich: ...\nIntern: <technical details>', r.stderr)
+        self.assertEqual(self.count(), 0)
+        text = GOOD.replace('---', 'Nur intern: bleibt Text\nIntern:')
+        self.assert_filed(self.add('--note', text), text)
 
     def test_other_tickets_are_not_checked(self):
         self.configure(FIELDS)

@@ -133,10 +133,12 @@ do not apply to guests or tasks; normal reply, close and approval rules otherwis
 
 Write every request to `curator` for a person who knows nothing of the ticket. The title is the
 question in one sentence. The text for the curator comes first: your recommendation and what changes
-for them. Technical details, such as the exact command, follow below a line `---`. The host may
-require phrases in that text (`KB_CURATOR_FIELDS`): `kb add` then exits 1, files nothing and names
-the missing ones with a pattern; write them in and run it again. To correct the text, add a note
-that again holds all required phrases; the newest such note replaces the earlier text.
+for them. Technical details, such as the exact command, follow from a line that starts with
+`Intern:`. The host may require phrases above that line (`KB_CURATOR_FIELDS`): `kb add` then exits
+1, files nothing and names the missing ones with a pattern; write them in and run it again. To
+correct the text, add a note that starts with `Neue Fassung:` and again holds all of it; the
+curator does not see other notes. The question leaves the curator's list only when the request is
+closed (`kb answer <id> --curator-approved`, `kb close`), not with a `--reply` note.
 
 Every non-command decision only the curator can take (design choice, threat model, input value)
 gets its own request: `kb add --type request --to curator --label decision "<question>" --stdin`
@@ -152,7 +154,7 @@ Existing explicit authorization still applies; do not file a request for an alre
 For every approval you wait for (commit, merge, push, destructive or security change):
 
 1. `kb add --type request --to curator --label approval "<question>" --stdin`, the exact
-   command below the line `---`; add
+   command after `Intern:`; add
    `--label sudo` when it needs sudo. Filed inside a git worktree, it binds to the code there,
    uncommitted changes included: `kb approval <id>` fails once the code changes, so file it
    when the code is final and check it in the same worktree (`sudo` requests and

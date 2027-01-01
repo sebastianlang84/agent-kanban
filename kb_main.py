@@ -1470,17 +1470,25 @@ def similar_titles(a, b):
 def require_curator_fields(text):
     """Refuse a request to the curator whose text lacks a phrase of KB_CURATOR_FIELDS.
 
-    Only the host config file sets the comma-separated list, as for KB_ORCHESTRATOR: the
-    environment of the session it binds cannot switch it off."""
-    fields = [f.strip() for f in read_config().get('KB_CURATOR_FIELDS', '').split(',')
-              if f.strip()]
-    missing = [f for f in fields if f.casefold() not in text.casefold()]
+    Only the part before the first line that starts with KB_CURATOR_INTERNAL counts, since the
+    curator is not shown the rest. Only the host config file sets both, as for KB_ORCHESTRATOR:
+    the environment of the session they bind cannot switch them off."""
+    config = read_config()
+    fields = [f.strip() for f in config.get('KB_CURATOR_FIELDS', '').split(',') if f.strip()]
+    internal = config.get('KB_CURATOR_INTERNAL', '').strip()
+    shown = []
+    for line in text.casefold().splitlines():
+        if internal and line.lstrip().startswith(internal.casefold()):
+            break
+        shown.append(line)
+    missing = [f for f in fields if f.casefold() not in '\n'.join(shown)]
     if missing:
         raise Rejected(
             'add rejected: the text of a request to curator must name %s; missing: %s.'
-            ' Nothing was filed. Pattern (title: the question in one sentence; technical'
-            ' details below a line ---):\n%s\n---\n<technical details>'
-            % (', '.join(fields), ', '.join(missing), '\n'.join('%s: ...' % f for f in fields)))
+            ' Nothing was filed. Pattern (title: the question in one sentence):\n%s%s'
+            % (', '.join(fields) + (' before the line %s' % internal if internal else ''),
+               ', '.join(missing), '\n'.join('%s: ...' % f for f in fields),
+               '\n%s <technical details>' % internal if internal else ''))
 
 
 def cmd_add(args):
@@ -3046,8 +3054,8 @@ def guard_denial(cls, repo):
             ' request to curator opened by a session of this name has a current approval bound'
             ' to the code state the push runs in (HEAD plus uncommitted changes). Commit first;'
             ' when the code is final, file kb add --type request --to curator --label approval'
-            ' "<question>" --stdin in that worktree (the recommendation and what changes for the'
-            ' curator, then a line --- and the command); push from there once'
+            ' "<question>" --stdin in that worktree (first the recommendation and what changes for'
+            ' the curator, the command last); push from there once'
             ' kb approval <id> exits 0 there.' % (cls, repo))
 
 

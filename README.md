@@ -90,6 +90,7 @@ Settings use `KEY=value` lines in `$XDG_CONFIG_HOME/agent-kanban/config`, defaul
 | `KB_COORDINATOR` | Host session permitted evidence-based request completion; `coordinator`. |
 | `KB_ORCHESTRATOR` | Optional approval delegate; read from the host config file only. |
 | `KB_GUARD_BLOCK` | Repositories where the guard denies `git push` without a current approval bound to the code; host config file only. |
+| `KB_CURATOR_FIELDS` | Comma-separated phrases the text of every new request to `curator` must contain, e.g. `Recommendation,What changes for you`; empty requires none; host config file only. |
 
 Keep the database outside Git working trees, or in an explicitly ignored path. Store no secrets
 in titles or notes that you may export. Start hooks apply idle-release rules; a note or `kb touch`

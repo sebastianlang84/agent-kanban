@@ -1467,6 +1467,22 @@ def similar_titles(a, b):
     return bool(wa | wb) and len(wa & wb) / len(wa | wb) >= SIMILARITY_WORDS
 
 
+def require_curator_fields(text):
+    """Refuse a request to the curator whose text lacks a phrase of KB_CURATOR_FIELDS.
+
+    Only the host config file sets the comma-separated list, as for KB_ORCHESTRATOR: the
+    environment of the session it binds cannot switch it off."""
+    fields = [f.strip() for f in read_config().get('KB_CURATOR_FIELDS', '').split(',')
+              if f.strip()]
+    missing = [f for f in fields if f.casefold() not in text.casefold()]
+    if missing:
+        raise Rejected(
+            'add rejected: the text of a request to curator must name %s; missing: %s.'
+            ' Nothing was filed. Pattern (title: the question in one sentence; technical'
+            ' details below a line ---):\n%s\n---\n<technical details>'
+            % (', '.join(fields), ', '.join(missing), '\n'.join('%s: ...' % f for f in fields)))
+
+
 def cmd_add(args):
     if args.type == 'request' and not args.to:
         raise UsageError('a request needs --to <session name>|any')
@@ -1494,6 +1510,8 @@ def cmd_add(args):
         raise UsageError('a backlog ticket is parked, not claimed')
     labels = ','.join(labels)
     text = (args.note or '').strip() or (read_text(False) if args.stdin else '')
+    if args.type == 'request' and args.to == CURATOR:
+        require_curator_fields(text)
     commit = approval_commit(args, labels)
     conn = connect()
     me, _ = session(conn, args)
@@ -3028,7 +3046,8 @@ def guard_denial(cls, repo):
             ' request to curator opened by a session of this name has a current approval bound'
             ' to the code state the push runs in (HEAD plus uncommitted changes). Commit first;'
             ' when the code is final, file kb add --type request --to curator --label approval'
-            ' "<what>" --note "<command>" in that worktree; push from there once'
+            ' "<question>" --stdin in that worktree (the recommendation and what changes for the'
+            ' curator, then a line --- and the command); push from there once'
             ' kb approval <id> exits 0 there.' % (cls, repo))
 
 

@@ -2762,8 +2762,9 @@ def guard_warning(cls):
     both read hookSpecificOutput.additionalContext and neither blocks nor asks for it."""
     text = ('kb warning (not blocking): this %s runs while this session holds no doing or'
             ' blocked ticket or own answered approval request to the curator (open or closed'
-            ' within one hour) on the kb board; record the work with kb add "<goal>" or'
-            ' kb claim <id>.' % cls)
+            ' within one hour) on the kb board; if the work has a ticket, kb claim <id>; if it'
+            ' outlasts this turn or is handed over, kb add "<goal>"; small finished work needs'
+            ' none.' % cls)
     return json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',
                                               'additionalContext': text}})
 
@@ -3158,7 +3159,8 @@ def start_context(conn, token, name, base=None):
     lines = ['kb: this session is `%s` on the shared board (`kb board`); requests and'
              ' replies for it follow at its prompts.' % name,
              # Agents guessed kb forms (--title, a "request" command; kb 1125): the two common ones.
-             'kb: file work: kb add [--todo] [--type request --to <name>] [--repo <repo>] --note'
+             'kb: a ticket is only for work someone must find later, not for ideas, questions or'
+             ' additions (using-kb skill); file work: kb add [--todo] [--type request --to <name>] [--repo <repo>] --note'
              ' "<text>" "<title>" (a task is claimed by you unless --todo); note on a ticket:'
              ' kb note <id> "<text>" (--reply answers a request)']
     if base and name == sub_name(base, token):  # a name given with kb name is no sub-session

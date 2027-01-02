@@ -1,6 +1,6 @@
 ---
 name: using-kb
-description: Uses the kb ticket board shared by agent sessions — checking it before a task, claiming or adding a ticket, closing it with the closing lines, asking another session through a request, answering one, filing an approval or decision the curator must give, and routing tickets to the sessions that own them. Use when starting or finishing a task on a machine where kb is installed, when another session must answer or act, when waiting for a curator decision or a commit, merge, push or destructive-action approval, when asked which board tickets are open or who should take them, or when the user mentions the board, a ticket number, kb, a request, or the curator. Not for installing or developing kb itself, and not for a repository's own issue tracker.
+description: Uses the kb ticket board shared by agent sessions — deciding whether something becomes a ticket, a note, a message or nothing, checking the board before a task, claiming or adding a ticket, closing it with the closing lines, asking another session through a request, answering one, filing an approval or decision the curator must give, and routing tickets to the sessions that own them. Use before creating any ticket, when a message mixes orders, ideas and remarks, when starting or finishing a task on a machine where kb is installed, when another session must answer or act, when waiting for a curator decision or a commit, merge, push or destructive-action approval, when asked which board tickets are open or who should take them, or when the user mentions the board, a ticket number, kb, a request, or the curator. Not for installing or developing kb itself, and not for a repository's own issue tracker.
 ---
 
 # Using the kb board
@@ -11,6 +11,28 @@ unreachable" means the host cannot be reached. Each state change is guarded: a c
 a race or breaks a rule exits 1 and names the unmet condition; exit 2 means `kb add` wants
 confirmation (see step 2). Read the message and act on it; never retry the same
 command unchanged.
+
+## Does it belong on the board?
+
+The board holds work that someone must still find later. Every other entry hides that work, so decide
+per piece before you write anything; one message often holds several pieces.
+
+| Piece | What to do | Ticket |
+|---|---|---|
+| Question, remark, thinking aloud | answer | no |
+| Unripe idea ("maybe one day") | say what you think of it; worth keeping: one line with `kb note` on the repository's one idea ticket | no |
+| Addition or correction to work already on the board | `kb note` on that ticket, or a message to the session that holds it | no |
+| Standing instruction ("from now on always") | write it into the instruction file it applies to | no |
+| Work you finish now, in this turn | do it | no |
+| Work that is handed over, outlasts this turn, or that the instruction file wants on a ticket | `kb add` | one |
+| Question or approval another session or the curator owes | `kb add --type request` | one |
+
+- Test for every other case: if this conversation were lost now, would someone later do the wrong thing
+  or miss work? If not, write nothing.
+- One ticket per result, not per thought, step or file. Pieces that one session would do together
+  share a ticket; steps go into its notes.
+- File a ticket only when you can write its goal and its done check. If you cannot, it is still an
+  idea or a question.
 
 ## Identity
 
@@ -31,7 +53,8 @@ command unchanged.
 ## Task workflow
 
 1. Before starting, run `kb board --repo <repo>`.
-2. If a `todo` ticket matches the task, `kb claim <id>`; otherwise `kb add "<goal>"`, which adds a
+2. If a `todo` ticket matches the task, `kb claim <id>`. Otherwise, if the table above calls for a
+   ticket, `kb add "<goal>"`, which adds a
    task and claims it at once (`--todo` files it for later; with a `--session` token a task stays
    todo unless `--claim`). A matching ticket that another session holds (`doing`, `blocked`)
    cannot be claimed: ask its owner with a request, or the curator to release it. Only when the
@@ -230,7 +253,8 @@ Explicit handoffs also remind their addressee at prompts in the main checkout, o
 note and session token. Check `kb show`, then claim and verify what remains before closing.
 These reminders never run on guests or linked worktrees, including symlinks into a worktree.
 The guard hook (`kb hook guard`) warns when you commit, merge, push or run `docker compose up`
-without holding a `doing` or `blocked` ticket: run `kb add "<goal>"` or `kb claim <id>` first.
+without holding a `doing` or `blocked` ticket: claim the ticket the work belongs to, or add one if the
+table at the top calls for it; finished small work needs none.
 In a repository the host config lists in `KB_GUARD_BLOCK`, the guard denies `git push` on the
 host unless an open approval request to `curator` filed under your session name is approved and
 bound to the worktree's current code: file it there when the code is final, then push from that
